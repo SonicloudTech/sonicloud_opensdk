@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 
+import '../bluetooth_constants.dart';
 import '../provider_record_pen.dart';
 import '../device_localizations.dart';
 import '../file_transfer_size_check.dart';
@@ -283,8 +284,7 @@ class FileTransferTestRunner extends ChangeNotifier {
           final state = (event['data'] as Map)['record_file_state']?.toString();
           final validEnvelope =
               event['state'] == null || event['state']?.toString() == '0';
-          terminal =
-              validEnvelope && const {'0', '1', '2', '3'}.contains(state);
+          terminal = validEnvelope && terminalRecordFileStates.contains(state);
           if (!validEnvelope) {
             throw StateError('文件传输失败');
           }
@@ -292,7 +292,7 @@ class FileTransferTestRunner extends ChangeNotifier {
             throw StateError(switch (state) {
               '1' => '文件不存在',
               '2' => '传输偏移错误',
-              '3' => '设备停止传输',
+              '3' || '5' => '设备停止传输',
               _ => '文件传输回包异常',
             });
           }
@@ -448,12 +448,9 @@ class FileTransferTestRunner extends ChangeNotifier {
           event['cmd']?.toString() == '5' &&
           data is Map &&
           (data['name'] == null || data['name']?.toString() == name) &&
-          const {
-            '0',
-            '1',
-            '2',
-            '3',
-          }.contains(data['record_file_state']?.toString())) {
+          terminalRecordFileStates.contains(
+            data['record_file_state']?.toString(),
+          )) {
         if (event['state'] != null && event['state']?.toString() != '0') {
           stopped.completeError(StateError('停止传输失败'));
         } else {

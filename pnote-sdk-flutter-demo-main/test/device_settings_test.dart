@@ -24,6 +24,46 @@ void main() {
     messenger.setMockMethodCallHandler(channel, null);
   });
 
+  test('L09 attachment reports are forwarded and only manual replies reach native code', () async {
+    const events = MethodChannel('com.soni.soni_sdk_demo/eventChannel');
+    messenger.setMockMethodCallHandler(events, (_) async => null);
+    final provider = RecordPenProvider();
+    final received = <Map<String, dynamic>>[];
+    final subscription = provider.streamController.stream.listen(received.add);
+    try {
+      await provider.init();
+      calls.clear();
+      const report = {'cmd': '104', 'state': '0', 'data': {'mode': '1'}};
+      await messenger.handlePlatformMessage(
+        events.name,
+        const StandardMethodCodec().encodeSuccessEnvelope(jsonEncode(report)),
+        (_) {},
+      );
+      await Future<void>.delayed(Duration.zero);
+      expect(received, [report]);
+      expect(calls, isEmpty);
+
+      await expectLater(provider.replyPhoneAttachment(2), throwsArgumentError);
+      expect(calls, isEmpty);
+      await provider.replyPhoneAttachment(0);
+      await provider.replyPhoneAttachment(1);
+      expect(calls.map((call) => call.method), [
+        'replyPhoneAttachment',
+        'replyPhoneAttachment',
+      ]);
+      expect(calls.map((call) => call.arguments), [
+        {'code': 0},
+        {'code': 1},
+      ]);
+    } finally {
+      await subscription.cancel();
+      binding.removeObserver(provider);
+      provider.dispose();
+      await provider.streamController.close();
+      messenger.setMockMethodCallHandler(events, null);
+    }
+  });
+
   test(
     'device reset reaches native code and propagates native errors',
     () async {

@@ -193,10 +193,12 @@ void main() {
     await connect(null);
     expect(find.text('Other'), findsOneWidget);
     expect(find.text('Unknown'), findsOneWidget);
-    await connect(48);
-    expect(find.text('JL01 (new 7911)'), findsOneWidget);
-    expect(find.text('48'), findsOneWidget);
-    expect(find.text('Soni'), findsOneWidget);
+    for (final type in [48, 49]) {
+      await connect(type);
+      expect(find.text('JL01 (new 7911)'), findsOneWidget);
+      expect(find.text('$type'), findsOneWidget);
+      expect(find.text('Soni'), findsOneWidget);
+    }
     for (final type in [64, 65, 66]) {
       await connect(type);
       expect(find.text(type == 66 ? 'JL02 (AOC 7012)' : 'JL02 (Aigo 7012)'), findsOneWidget);

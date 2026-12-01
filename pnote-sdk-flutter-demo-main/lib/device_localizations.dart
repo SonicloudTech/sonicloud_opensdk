@@ -28,7 +28,7 @@ class DeviceLocalizations {
   String deviceModelName(int? type, String fallback) {
     if (!isEnglish) return fallback;
     return switch (type) {
-      48 => 'JL01 (new 7911)',
+      48 || 49 => 'JL01 (new 7911)',
       64 || 65 => 'JL02 (Aigo 7012)',
       66 => 'JL02 (AOC 7012)',
       _ => fallback,
@@ -64,6 +64,13 @@ class DeviceLocalizations {
     'No saved audio. Record or transfer a file first.',
   );
   String get selectShareAudio => _text('选择要分享的音频', 'Select audio to share');
+  String get leftChannel => _text('左声道', 'left channel');
+  String get rightChannel => _text('右声道', 'right channel');
+  String get stereoAudio => _text('双声道', 'stereo audio');
+  String get stereoOggAudio => _text('双声道（Ogg）', 'Stereo audio (Ogg)');
+  String get processedMonoOggAudio =>
+      _text('处理后单声道（Ogg）', 'Processed mono audio (Ogg)');
+  String get processedMonoAudio => _text('处理后单声道', 'Processed mono audio');
   String rawOpusAudio(String label) =>
       _text('$label（原始 Opus）', '$label (raw Opus)');
   String get selectDeviceFirst =>
@@ -135,9 +142,14 @@ class DeviceLocalizations {
   String get deleteAllFiles => _text('⚠️删除所有文件', '⚠️ Delete all');
   String get transferFile => _text('传输文件', 'Transfer');
   String get stopTransfer => _text('停止传输', 'Stop transfer');
+  String get resumeTransfer => _text('续传文件', 'Resume transfer');
   String get playTransfer => _text('▶ 播放传输', '▶ Transferred');
   String get transferAudio => _text('传输音频', 'transferred audio');
   String get stopPlayback => _text('⏹ 停止播放', '⏹ Stop play');
+  String get playLeftChannel => _text('▶ 播放左声道', '▶ Left channel');
+  String get playRightChannel => _text('▶ 播放右声道', '▶ Right channel');
+  String get playStereoAudio => _text('▶ 播放双声道', '▶ Stereo');
+  String get playProcessedMonoAudio => _text('▶ 播放处理后单声道', '▶ Processed mono');
   String get returnStart => _text('返回开始', 'Return start');
   String get returnPause => _text('返回暂停', 'Return pause');
   String get returnResume => _text('返回继续', 'Return resume');

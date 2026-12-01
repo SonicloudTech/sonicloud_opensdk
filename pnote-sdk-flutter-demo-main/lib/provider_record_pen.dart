@@ -12,6 +12,7 @@ import 'package:soni_sdk_demo/service_record.dart';
 import 'package:soni_sdk_demo/service_system_ability.dart';
 import 'package:wifi_iot/wifi_iot.dart';
 
+import 'bluetooth_constants.dart';
 import 'logger.dart';
 import 'file_transfer_size_check.dart';
 
@@ -29,6 +30,8 @@ class AudioDataType {
   static const record = 'record';
   static const file = 'file';
 }
+
+enum AudioChannel { left, right, stereo, processedMono }
 
 class RecordFileInfo {
   final String name;
@@ -165,6 +168,24 @@ class RecordPenProvider extends ChangeNotifier with WidgetsBindingObserver {
   int _transferPacketNumber = 0;
   String? _sizeCheckFile;
   int? _sizeCheckExpectedBytes;
+  int _transferStartOffset = 0;
+  ({String fileName, int offset})? _transferResumePoint;
+  ({String fileName, Future<void> command})? _pendingFileStop;
+
+  String? get activeTransferFileName =>
+      _isFileTransferring ? _sizeCheckFile : null;
+
+  bool get isAwaitingFileStop {
+    final fileName = _pendingFileStop?.fileName;
+    return !_isFileTransferring && fileName != null && fileName == _sizeCheckFile;
+  }
+
+  bool get hasFileTransferResumePoint => _transferResumePoint != null;
+
+  int? transferResumeOffsetFor(String fileName) {
+    final point = _transferResumePoint;
+    return point != null && point.fileName == fileName ? point.offset : null;
+  }
 
   bool _audioDecodeAndStoreEnabled = true;
 
@@ -385,6 +406,33 @@ class RecordPenProvider extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
+  void _emitStereoAudio(
+    String audioType,
+    AudioChannel channel,
+    Uint8List packet, {
+    bool isFileBatch = false,
+  }) {
+    if (packet.isEmpty) return;
+    final frameSize = isFileBatch ? 80 : packet.length;
+    if (packet.length % frameSize != 0) return;
+    // SDK 每个来源只输出一条主音轨，左右声道不参与重复计量。
+    if ((channel == AudioChannel.stereo ||
+            channel == AudioChannel.processedMono) &&
+        _audioRateStats[audioType]!.record(packet.length)) {
+      notifyListeners();
+    }
+    if (!_audioDecodeAndStoreEnabled) return;
+    for (var offset = 0; offset < packet.length; offset += frameSize) {
+      streamController.add({
+        'audioType': audioType,
+        'audioChannel': channel,
+        'audio': isFileBatch
+            ? Uint8List.sublistView(packet, offset, offset + frameSize)
+            : packet,
+      });
+    }
+  }
+
   void resetAudioRate(String audioType) {
     _audioRateStats.putIfAbsent(audioType, _AudioRateStats.new).reset();
     notifyListeners();
@@ -440,6 +488,33 @@ class RecordPenProvider extends ChangeNotifier with WidgetsBindingObserver {
       if (event is Map) {
         final audioType = event['audioType']?.toString();
         final audioData = event['audio'];
+        if (audioType == AudioDataType.file && hasFileTransferResumePoint) {
+          // 停止确认后的尾包会在续传时从记录的偏移重新接收。
+          return;
+        }
+        if (event.containsKey('audioChannel')) {
+          final channel = switch (event['audioChannel']) {
+            0 => AudioChannel.left,
+            1 => AudioChannel.right,
+            2 => AudioChannel.stereo,
+            4 => AudioChannel.processedMono,
+            _ => null,
+          };
+          if ((audioType == AudioDataType.record ||
+                  audioType == AudioDataType.file) &&
+              channel != null &&
+              audioData is Uint8List) {
+            _emitStereoAudio(
+              audioType!,
+              channel,
+              audioData,
+              isFileBatch: audioType == AudioDataType.file &&
+                  channel == AudioChannel.stereo &&
+                  event['audioPacketSize'] == 80,
+            );
+          }
+          return;
+        }
         if (audioType != null && _isAudioBytes(audioData)) {
           _emitAudioFrames(audioType, _toIntList(audioData));
           return;
@@ -467,9 +542,9 @@ class RecordPenProvider extends ChangeNotifier with WidgetsBindingObserver {
 
       // 解析 JSON
       Map<String, dynamic> map = jsonDecode(event as String);
-      streamController.add(map);
       // 根据 cmd 分发到不同的处理方法
       final String cmd = map['cmd'].toString();
+      if (cmd != '5') streamController.add(map);
       switch (cmd) {
         case "1":
           _handleDeviceSearchEvent(map);
@@ -588,6 +663,9 @@ class RecordPenProvider extends ChangeNotifier with WidgetsBindingObserver {
             shouldReply ? '收到设备心跳（0x32）' : '收到设备心跳（0x32），自动回复已关闭',
           );
           if (shouldReply) await sendBackHeartbeatData();
+          break;
+        case "104":
+          // 贴合模式上报已由 SDK 回复，事件在上方直接转发。
           break;
         default:
           Log.w("未知的 cmd: $cmd");
@@ -828,6 +906,8 @@ class RecordPenProvider extends ChangeNotifier with WidgetsBindingObserver {
         }
         _resetDeviceHeartbeat();
         _sizeCheckFile = null;
+        _transferResumePoint = null;
+        _pendingFileStop = null;
         _isFileTransferring = false;
         _connectedDeviceKey = deviceKey;
         _isConnected = true;
@@ -924,26 +1004,44 @@ class RecordPenProvider extends ChangeNotifier with WidgetsBindingObserver {
 
   /// 处理传输进度 (cmd=5)
   Future<void> _handleTransferProgressEvent(Map<String, dynamic> map) async {
-    /// 0完成，4传输中，1文件不在，2offset过大（预留），3其他停止
     final String fileState = map['data']['record_file_state'].toString();
     final validEnvelope = map['state'] == null || map['state']?.toString() == '0';
+    final terminal =
+        !validEnvelope || terminalRecordFileStates.contains(fileState);
+    final stopped = stoppedRecordFileStates.contains(fileState);
     final name = map['data']['name']?.toString();
-    if (_sizeCheckFile != null &&
-        (name == null || name.isEmpty || name == _sizeCheckFile)) {
+    final pendingStop = _pendingFileStop;
+    if (terminal &&
+        pendingStop != null &&
+        (name == null || name.isEmpty || name == pendingStop.fileName) &&
+        (stopped || !_isFileTransferring)) {
+      _pendingFileStop = null;
+      // 上一次停止的回调可能在新传输开始后才收到。
+      if (_isFileTransferring) return;
+    }
+    streamController.add(map);
+    final activeFile = _sizeCheckFile;
+    if (activeFile != null) {
+      if (name != null && name.isNotEmpty && name != activeFile) return;
       if (fileState == '0' && validEnvelope) {
         final check = FileTransferSizeCheck(
-          fileName: _sizeCheckFile!,
+          fileName: activeFile,
           receivedBytes: audioReceivedBytes(AudioDataType.file),
           expectedBytes: _sizeCheckExpectedBytes,
         );
         streamController.add({fileTransferSizeKey: check});
         _sizeCheckFile = null;
-      } else if (const {'1', '2', '3'}.contains(fileState) || !validEnvelope) {
+      } else if (terminal) {
+        if (validEnvelope && stopped) {
+          _transferResumePoint = (
+            fileName: activeFile,
+            offset: _transferStartOffset + audioReceivedBytes(AudioDataType.file),
+          );
+        }
         _sizeCheckFile = null;
       }
     }
-    if (const {'0', '1', '2', '3'}.contains(fileState) ||
-        (map['state'] != null && map['state']?.toString() != '0')) {
+    if (terminal) {
       _isFileTransferring = false;
       notifyListeners();
     }
@@ -1142,6 +1240,8 @@ class RecordPenProvider extends ChangeNotifier with WidgetsBindingObserver {
     _isRecording = false;
     _cbc = "-1";
     _sizeCheckFile = null;
+    _transferResumePoint = null;
+    _pendingFileStop = null;
     _isFileTransferring = false;
     _sn = "00000000";
     _discoveredDevices.clear();
@@ -1248,6 +1348,11 @@ class RecordPenProvider extends ChangeNotifier with WidgetsBindingObserver {
     String fileName,
     int offset,
   ) async {
+    final retryPoint = transferResumeOffsetFor(fileName) == offset
+        ? _transferResumePoint
+        : null;
+    _transferResumePoint = null;
+    _transferStartOffset = offset;
     _transferPacketNumber = 0;
     _sizeCheckFile = fileName;
     _sizeCheckExpectedBytes = null;
@@ -1264,17 +1369,41 @@ class RecordPenProvider extends ChangeNotifier with WidgetsBindingObserver {
     try {
       await _recordService.sendFileFromPenToPhoneWithOffset(fileName, offset);
     } catch (_) {
-      _sizeCheckFile = null;
-      _isFileTransferring = false;
-      notifyListeners();
+      if (_sizeCheckFile == fileName) {
+        _transferResumePoint = retryPoint;
+        _sizeCheckFile = null;
+        _isFileTransferring = false;
+        notifyListeners();
+      }
       rethrow;
     }
   }
 
   /// 停止传输文件
   Future<void> stopTransferFile(String fileName) async {
-    await _recordService.stopTransferFile(fileName);
+    final activeFile = activeTransferFileName;
+    final command = _recordService.stopTransferFile(fileName);
+    if (activeFile != fileName) {
+      await command;
+      return;
+    }
+    final request = (fileName: fileName, command: command);
+    _pendingFileStop = request;
+    _isFileTransferring = false;
     notifyListeners();
+    try {
+      await command;
+    } catch (_) {
+      if (_pendingFileStop == request) {
+        final restoreActiveTransfer = isAwaitingFileStop;
+        _pendingFileStop = null;
+        if (restoreActiveTransfer) {
+          _isFileTransferring = true;
+          notifyListeners();
+        }
+      }
+      rethrow;
+    }
   }
 
   ///返回按键开始录音
@@ -1709,6 +1838,14 @@ class RecordPenProvider extends ChangeNotifier with WidgetsBindingObserver {
       rethrow;
     }
     _logHeartbeat('已发送心跳回复（0x33）');
+  }
+
+  /// 手动回复贴合模式。设备上报时由 iOS SDK 自动回复。
+  Future<void> replyPhoneAttachment(int code) async {
+    RangeError.checkValueInInterval(code, 0, 1, 'code');
+    await _methodChannel.invokeMethod<void>('replyPhoneAttachment', {
+      'code': code,
+    });
   }
 
   void _logHeartbeat(String message) {

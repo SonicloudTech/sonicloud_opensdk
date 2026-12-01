@@ -10,7 +10,6 @@ const _commonRows = [
   [12, 14, 15, 16, 11],
   [20, 21, 22, 24, 27],
   [28, 31, 32, 29, 30],
-  [17, 33, 34, 23, 25],
 ];
 const _wifiRow = [39, 40, 42, 41, 43];
 const _otaRows = [
@@ -31,7 +30,10 @@ const _heartbeatOtaRows = [
 ];
 const _bangkeLayout = (
   name: '外贸帮手',
-  rows: _heartbeatOtaRows,
+  rows: [
+    ..._heartbeatOtaRows,
+    [57],
+  ],
 );
 const _deviceLayouts = <int, ({String name, List<List<int>> rows})>{
   1: (
@@ -52,6 +54,7 @@ const _deviceLayouts = <int, ({String name, List<List<int>> rows})>{
   ),
   8: (name: 'CB08', rows: _cb08OtaRows),
   48: (name: 'JL01（新版7911）', rows: _cb08OtaRows),
+  49: (name: 'JL01（新版7911）', rows: _cb08OtaRows),
   64: (name: 'JL02（爱国者7012）', rows: _heartbeatOtaRows),
   65: (name: 'JL02（爱国者 7012）', rows: _heartbeatOtaRows),
   66: (name: 'JL02（AOC 7012）', rows: _heartbeatOtaRows),
@@ -102,6 +105,7 @@ class DemoFunctionPanel extends StatelessWidget {
   final Widget fileSelector;
   final Widget deviceSelector;
   final Widget Function(int id) functionBuilder;
+  final bool showStereoPlayback;
 
   const DemoFunctionPanel({
     super.key,
@@ -109,6 +113,7 @@ class DemoFunctionPanel extends StatelessWidget {
     required this.fileSelector,
     required this.deviceSelector,
     required this.functionBuilder,
+    this.showStereoPlayback = false,
   });
 
   @override
@@ -127,6 +132,8 @@ class DemoFunctionPanel extends StatelessWidget {
         fileSelector,
         deviceSelector,
         ..._commonRows.map(_buildRow),
+        _buildRow(showStereoPlayback ? [17, 33, 34, 67, 68] : [17, 33, 34]),
+        _buildRow(showStereoPlayback ? [23, 25, 71, 69, 70] : [23, 25, 71]),
         if (layout != null) ...[
           Center(
             child: Wrap(

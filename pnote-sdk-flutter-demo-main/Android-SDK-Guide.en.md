@@ -67,7 +67,7 @@ Use the name and address from the scan event. Treat `1` or `true` in `connect_st
 
 ### AuthKey authentication and binding
 
-On models that support AuthKey, connect over Bluetooth first. Pass the device's current AuthKey to `authkeyConnect`, then wait for `cmd=31` and confirm the authentication result before issuing commands that require authentication.
+On models that support AuthKey, connect over Bluetooth first. Pass the device's current AuthKey to `authkeyConnect`, then wait for `cmd=31` and confirm that authentication succeeded. Keep Bluetooth connected when calling the change or reset method below.
 
 The key is 64 hexadecimal characters (32 bytes). Either letter case is accepted, with optional surrounding whitespace and an optional `0x` or `0X` prefix. The prefix is excluded from the 64-character count. Invalid keys passed to authentication or key rotation throw `IllegalArgumentException` before a command is sent.
 
@@ -75,9 +75,13 @@ The key is 64 hexadecimal characters (32 bytes). Either letter case is accepted,
 | --- | --- | --- |
 | `authkeyConnect(String authkey)` | `cmd=31` | Authenticate with the current key |
 | `ResetAuthkey(String authkey)` | `cmd=32` | Set a new key after authenticating with the current key |
-| `UnbondAuthkey()` | `cmd=33` | Remove the binding and restore the factory key after authenticating |
+| `UnbondAuthkey()` | `cmd=33` | Remove the binding and reset the AuthKey to the factory key after authenticating |
 
-All three events report `data.authkey_state` as a decimal string. Use the recorder's firmware protocol to interpret the operation result. Once the device confirms a key change or unbinding, use the new key or factory key for subsequent authentication. Method names are case-sensitive.
+All three events report `data.authkey_state` as a decimal string. Use the recorder's firmware protocol to interpret the operation result. Method names are case-sensitive.
+
+Once the device confirms success, the change or reset takes effect on the next Bluetooth connection. On that connection, authenticate with the new AuthKey after a change or with the factory AuthKey after a reset.
+
+**When users change the AuthKey, ask them to remember the new authentication code and store it securely. If they lose it, it cannot be recovered.**
 
 ### Device name and factory reset
 
