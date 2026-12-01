@@ -74,6 +74,9 @@
 | SDK-064 | 获取直传 Wi-Fi | `GetWifi` | `getWiFiDirect` |
 | SDK-065 | 开关设备心跳 | `setHeartbeatDataState` | `setHeartbeatDataState:` |
 | SDK-066 | 回复设备心跳 | `sendBackHeartbeatData` | `sendBackHeartbeatData` |
+| SDK-067 | 双声道音频和右声道人声检测回调 | `onDeviceStereoAudioData` | `deviceStereoAudioData:sourceType:data:` |
+| SDK-068 | 左右声道调试音频回调 | `onDeviceStereoChannelDebugData` | `deviceStereoChannelDebugData:sourceType:data:` |
+| SDK-069 | 手动回复 L09 贴合模式 | — | `replyPhoneAttachment:` |
 
 ## 二、Demo 现有按钮或输入框功能
 
@@ -146,7 +149,12 @@
 | DEMO-063 | 设备发送开关（连接后默认开启，`cmd=102` 的 `data.heartbeat_state` 为 `00` 表示开启、`01` 表示关闭） | SDK-065 |
 | DEMO-064 | App 回复开关 | 收到 `cmd=101` 时按此设置调用 SDK-066，默认开启 |
 | DEMO-065 | 设置传输间隔 | SDK-040 |
-| DEMO-066 | 分享音频 / 将已保存的实时录音或传输音频导出到本地文件夹 | — |
+| DEMO-066 | 分享音频 / 分享已保存的实时录音、传输音频、左右声道音频、双声道音频、处理后单声道及原始双声道 Opus | — |
+| DEMO-067 | 播放左声道 | — |
+| DEMO-068 | 播放右声道 | — |
+| DEMO-069 | 播放双声道（离线文件） | — |
+| DEMO-070 | 播放处理后单声道 | — |
+| DEMO-071 | 续传文件 / 从停止传输成功时已接收的字节数继续传输所选文件 | SDK-020 |
 
 ## 三、所有设备公共方法（显示在 展开 / 收起音频传输速率下方）
 demo 下方按钮排布
@@ -156,7 +164,14 @@ demo 下方按钮排布
 | DEMO-012 | DEMO-014 | DEMO-015 | DEMO-016 | DEMO-011 |
 | DEMO-020 | DEMO-021 | DEMO-022 | DEMO-024 | DEMO-027 |
 | DEMO-028 | DEMO-031 | DEMO-032 | DEMO-029 | DEMO-030 |
-| DEMO-017 | DEMO-033 | DEMO-034 | DEMO-023 | DEMO-025 |
+| DEMO-017 | DEMO-033 | DEMO-034 | DEMO-067 | DEMO-068 |
+| DEMO-023 | DEMO-025 | DEMO-071 | DEMO-069 | DEMO-070 |
+
+Android 实时录音和离线文件传输均通过 `onDeviceStereoChannelDebugData(type, sourceType, data)` 输出左、右单声道（`type=0/1`），Demo 共用左右声道的 Ogg 播放文件。离线文件传输通过 `onDeviceStereoAudioData(type=1, sourceType=1, data)` 输出原始双声道，可通过「分享音频」导出双声道 Ogg 或保留 SDK 回调原始帧的双声道 Opus 文件。
+
+Android 实时录音收到 `onDeviceStereoAudioData(type=0, sourceType=0, data)` 时，录音结束后保存为 `processed_mono.ogg`，可通过「播放处理后单声道」试听，或在「分享音频」中导出。主回调的 `type=2, sourceType=0` 为右声道人声检测结果，显示在日志栏。
+
+iOS 通过 `deviceStereoAudioData` 和 `deviceStereoChannelDebugData` 接收对应数据，将左右声道、离线双声道和实时处理后单声道解码保存为 WAV。离线双声道同时支持分享原始 Opus，右声道人声检测结果显示在日志栏。
 
 ## 四、对应设备型号的其他功能（显示在公共方法按钮下方，标题：’type‘ ‘型号名称’ ‘设备name’，居中、不斜体，三项间距 24）
 设备型号 下方为其他功能 每行显示几个按钮，靠左排列
@@ -177,13 +192,14 @@ demo 下方按钮排布
 | DEMO-044 | DEMO-045 | DEMO-052 | DEMO-053 | DEMO-054 |
 | DEMO-063 | DEMO-064 | DEMO-065 |  |  |
 | DEMO-055 | DEMO-056 |两个方法占一行
+| DEMO-057 |  |  |  |  |
 
 设备型号 5
 型号名称：D10
 | DEMO-048 | DEMO-051 | DEMO-050 | DEMO-049 |  |
 | DEMO-005 | DEMO-047 |  |  |  |
 
-设备型号 48
+设备型号 48 49
 型号名称：JL01（新版7911）
 | DEMO-039 | DEMO-040 连接（热点名） | DEMO-042 | DEMO-041 | DEMO-043 |
 | DEMO-044 | DEMO-045 | DEMO-052 | DEMO-053 | DEMO-054 |

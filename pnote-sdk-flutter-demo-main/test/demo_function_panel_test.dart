@@ -36,8 +36,13 @@ void main() {
     17,
     33,
     34,
+    67,
+    68,
     23,
     25,
+    71,
+    69,
+    70,
   ];
 
   Future<void> emit(WidgetTester tester, Map<String, dynamic> event) async {
@@ -51,8 +56,9 @@ void main() {
 
   void panelTest(
     String name,
-    Future<void> Function(WidgetTester, RecordPenProvider) body,
-  ) {
+    Future<void> Function(WidgetTester, RecordPenProvider) body, {
+    bool showStereoPlayback = true,
+  }) {
     testWidgets(name, (tester) async {
       messenger.setMockMethodCallHandler(channel, (_) async => null);
       messenger.setMockMethodCallHandler(events, (_) async => null);
@@ -66,6 +72,7 @@ void main() {
               home: Scaffold(
                 body: SingleChildScrollView(
                   child: DemoFunctionPanel(
+                    showStereoPlayback: showStereoPlayback,
                     fileSelector: const Text('文件选择'),
                     deviceSelector: const Text('设备选择 / 连接'),
                     functionBuilder: (id) =>
@@ -114,7 +121,39 @@ void main() {
       tester.getTopLeft(find.text('DEMO-12')).dy,
       greaterThan(tester.getTopLeft(find.text('DEMO-7')).dy),
     );
+    expect(
+      tester.getTopLeft(find.text('DEMO-34')).dy,
+      tester.getTopLeft(find.text('DEMO-68')).dy,
+    );
+    expect(
+      tester.getTopLeft(find.text('DEMO-23')).dy,
+      greaterThan(tester.getTopLeft(find.text('DEMO-17')).dy),
+    );
+    expect(
+      tester.getTopLeft(find.text('DEMO-23')).dy,
+      tester.getTopLeft(find.text('DEMO-25')).dy,
+    );
+    final gain = tester.getCenter(find.text('DEMO-25'));
+    final resume = tester.getCenter(find.text('DEMO-71'));
+    expect(resume.dy, gain.dy);
+    expect(resume.dx, greaterThan(gain.dx));
+    expect(
+      tester.getTopLeft(find.text('DEMO-23')).dy,
+      tester.getTopLeft(find.text('DEMO-69')).dy,
+    );
+    expect(
+      tester.getTopLeft(find.text('DEMO-69')).dy,
+      tester.getTopLeft(find.text('DEMO-70')).dy,
+    );
   });
+
+  panelTest(
+    'the panel without stereo playback still shows the resume control',
+    (tester, _) async {
+      expect(visibleFunctions(tester), common.where((id) => id < 67 || id == 71));
+    },
+    showStereoPlayback: false,
+  );
 
   Finder deviceTitle(int type) =>
       find.ancestor(of: find.text('$type'), matching: find.byType(Wrap));
@@ -133,7 +172,8 @@ void main() {
   }
 
   const cb08 = [39, 40, 42, 41, 43, 44, 45, 52, 53, 54, 55, 56];
-  const bangke = [39, 40, 42, 41, 43, 44, 45, 52, 53, 54, 63, 64, 65, 55, 56];
+  const heartbeatOta = [39, 40, 42, 41, 43, 44, 45, 52, 53, 54, 63, 64, 65, 55, 56];
+  const bangke = [...heartbeatOta, 57];
   const devices = {
     1: ('CB08', [35, 36, 37, 38, 26, 18, 19, 53, 54]),
     3: ('CB08', cb08),
@@ -142,9 +182,10 @@ void main() {
     8: ('CB08', cb08),
     40: ('其他', [39, 40, 42, 41, 43, 44, 45, 52, 55, 56]),
     48: ('JL01（新版7911）', [...cb08]),
-    64: ('JL02（爱国者7012）', bangke),
-    65: ('JL02（爱国者 7012）', bangke),
-    66: ('JL02（AOC 7012）', bangke),
+    49: ('JL01（新版7911）', cb08),
+    64: ('JL02（爱国者7012）', heartbeatOta),
+    65: ('JL02（爱国者 7012）', heartbeatOta),
+    66: ('JL02（AOC 7012）', heartbeatOta),
     198: ('C08-FB', [39, 40, 42, 41, 43, 5, 47, 57]),
     199: ('C08-DX', [39, 40, 42, 41, 43, 44, 45, 5, 47, 6, 57]),
     200: ('C08-AI', [39, 40, 42, 41, 43, 44, 45, 57]),

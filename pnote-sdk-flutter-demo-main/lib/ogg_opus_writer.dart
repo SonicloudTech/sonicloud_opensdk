@@ -3,14 +3,49 @@ import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 
+import 'opus_packet_file.dart';
+
+class OggOpusFile implements OpusPacketFile {
+  OggOpusFile(this.file, {File? pending, this.channels = 1})
+    : _pending = pending ?? File('${file.path}.part');
+
+  @override
+  final File file;
+  final int channels;
+  final File _pending;
+  late final _writer = OggOpusWriter(_pending.openWrite(), channels: channels);
+  Future<bool>? _closing;
+
+  @override
+  double get durationSeconds => _writer.durationSeconds;
+
+  @override
+  Future<void> addPacket(Uint8List packet) => _writer.addPacket(packet);
+
+  @override
+  Future<bool> close({bool save = true}) => _closing ??= _finish(save);
+
+  Future<bool> _finish(bool save) async {
+    try {
+      await _writer.close();
+      if (!save || _writer.durationSeconds == 0) return false;
+      await _pending.rename(file.path);
+      return true;
+    } finally {
+      if (await _pending.exists()) await _pending.delete();
+    }
+  }
+}
+
 /// Encapsulates device Opus packets without decoding or re-encoding audio.
 /// Calls to addPacket and close must be serialized by the caller.
 class OggOpusWriter {
-  OggOpusWriter(this._sink, {int inputSampleRate = 16000}) {
+  OggOpusWriter(this._sink, {int inputSampleRate = 16000, int channels = 1}) {
+    RangeError.checkValueInInterval(channels, 1, 2, 'channels');
     final head = Uint8List(19);
     head.setAll(0, ascii.encode('OpusHead'));
     head[8] = 1;
-    head[9] = 1; // Mono, channel mapping family 0.
+    head[9] = channels; // Channel mapping family 0 supports mono and stereo.
     // The device supplies no encoder-delay metadata. Keep every sample, as
     // the existing raw Opus -> PCM path does, rather than inventing pre-skip.
     ByteData.sublistView(head).setUint32(12, inputSampleRate, Endian.little);

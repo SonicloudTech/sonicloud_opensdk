@@ -6,6 +6,8 @@
 
 Add [`libPNote.a`](ios/Runner/sonilib/libPNote.a) to your Xcode app target under **Build Phases → Link Binary With Libraries**, and make [`PNode.h`](ios/Runner/sonilib/PNode.h) available to the target. Import the header in Objective-C or from your app's bridging header for Swift. [Demo bridging header](ios/Runner/Runner-Bridging-Header.h)
 
+To enable right-channel voice activity detection (VAD), extract the bundled `SileroVAD.xcframework.zip`, then add the entire `SileroVAD.xcframework` to the Xcode app target and set it to **Embed & Sign** under **General → Frameworks, Libraries, and Embedded Content**. [SileroVAD Xcode setup](ios/Runner/sonilib/SileroVAD链接说明.md)
+
 Implement `WindBleDelegate` and assign an instance to the `delegate` of `[PNode Shared]` before issuing commands. The SDK holds the delegate weakly, so keep it alive in your app. In Swift, the demo assigns `PNode.shared().delegate = self` in `AppDelegate`.
 
 | Delegate method | Payload |
@@ -14,6 +16,20 @@ Implement `WindBleDelegate` and assign an instance to the `delegate` of `[PNode 
 | `deviceRecordData:(NSData *)recordData` | Live recording audio |
 | `deviceFileData:(NSData *)fileData` | Audio from a recorder file transfer |
 | `logInfo:(NSString *)log` | SDK log text |
+| `deviceStereoAudioData:sourceType:data:` (optional) | Processed mono audio, original stereo packets, or right-channel voice activity results |
+| `deviceStereoChannelDebugData:sourceType:data:` (optional) | One raw 20 ms mono Opus packet per callback, with the left channel first for each frame |
+
+For both optional callbacks, `sourceType` is `0` for live audio and `1` for file transfers. The debug callback uses `channel=0` for left and `channel=1` for right. The main stereo callback reports these payloads.
+
+| `type` | Source | Payload |
+| --- | --- | --- |
+| `0` (`PNoteStereoAudioMixedMono`) | Live recording | One variable-length raw 20 ms mono Opus packet |
+| `1` (`PNoteStereoAudioOriginalStereo`) | File transfer | One complete 80-byte original stereo Opus packet |
+| `2` (`PNoteStereoAudioRightVADResult`) | Live recording | One byte on the main thread. `0` means no speech, `1` means speech, and `2` means detection is unavailable. |
+
+### L09 phone attachment mode
+
+When a connected L09 reports its attachment mode, the SDK automatically acknowledges success and delivers `cmd=104` through `deviceDataEvent:`. The `data.mode` field is the string `"0"` or `"1"`. For a manual reply, call `replyPhoneAttachment:(int)code` with `0` for success or `1` for failure.
 
 Add the Bluetooth and local network usage descriptions for the features you use. The demo also declares location usage for Wi-Fi information. [Demo Info.plist](ios/Runner/Info.plist)
 
@@ -49,7 +65,7 @@ Use the name and address from the scan event. The SDK also exposes `connectDevic
 
 ### AuthKey authentication and binding
 
-On models that support AuthKey, connect over Bluetooth first. Pass the device's current AuthKey to `authkeyConnect:`, then wait for `cmd=31` and confirm the authentication result before issuing commands that require authentication.
+On models that support AuthKey, connect over Bluetooth first. Pass the device's current AuthKey to `authkeyConnect:`, then wait for `cmd=31` and confirm that authentication succeeded. Keep Bluetooth connected when calling the change or reset method below.
 
 The key is 64 hexadecimal characters (32 bytes). Either letter case is accepted, with optional surrounding whitespace and an optional `0x` or `0X` prefix. The prefix is excluded from the 64-character count. Validate the key before calling. The SDK sends no command for an invalid key, so there is no device response for that input.
 
@@ -57,9 +73,13 @@ The key is 64 hexadecimal characters (32 bytes). Either letter case is accepted,
 | --- | --- | --- |
 | `authkeyConnect:(NSString *)authkey` | `cmd=31` | Authenticate with the current key |
 | `resetAuthkey:(NSString *)authkey` | `cmd=32` | Set a new key after authenticating with the current key |
-| `unbondAuthkey` | `cmd=33` | Remove the binding and restore the factory key after authenticating |
+| `unbondAuthkey` | `cmd=33` | Remove the binding and reset the AuthKey to the factory key after authenticating |
 
-All three events report `data.authkey_state` as a decimal string. Use the recorder's firmware protocol to interpret the operation result. Once the device confirms a key change or unbinding, use the new key or factory key for subsequent authentication. Method names are case-sensitive.
+All three events report `data.authkey_state` as a decimal string. Use the recorder's firmware protocol to interpret the operation result. Method names are case-sensitive.
+
+Once the device confirms success, the change or reset takes effect on the next Bluetooth connection. On that connection, authenticate with the new AuthKey after a change or with the factory AuthKey after a reset.
+
+**When users change the AuthKey, ask them to remember the new authentication code and store it securely. If they lose it, it cannot be recovered.**
 
 ### Device name and factory reset
 

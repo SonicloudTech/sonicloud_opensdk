@@ -3,10 +3,11 @@ import 'dart:typed_data';
 
 /// Saves SDK audio bytes unchanged. Calls must be serialized by the caller.
 class RawOpusWriter {
-  RawOpusWriter(this.file);
+  RawOpusWriter(this.file, {File? pending})
+    : _pending = pending ?? File('${file.path}.part');
 
   final File file;
-  late final File _pending = File('${file.path}.part');
+  final File _pending;
   final BytesBuilder _buffer = BytesBuilder();
   RandomAccessFile? _writer;
   Future<void>? _closing;
