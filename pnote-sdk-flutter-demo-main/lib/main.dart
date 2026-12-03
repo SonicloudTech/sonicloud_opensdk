@@ -32,6 +32,7 @@ import 'file_transfer_size_check.dart';
 import 'log_clipboard.dart';
 import 'logger.dart';
 import 'ogg_opus_writer.dart';
+import 'opus_packet_file.dart';
 import 'raw_opus_writer.dart';
 import 'ota_automation/ota_automation_runner.dart';
 import 'provider_record_pen.dart';
@@ -117,8 +118,15 @@ class _MyHomePageState extends State<MyHomePage> {
   static const _transferWavName = 'transfer_play.wav';
   static const _recordRawOpusName = 'record_raw.opus';
   static const _transferRawOpusName = 'transfer_raw.opus';
+  static const _stereoRawOpusName = 'stereo_raw.opus';
 
   bool get _useOggStorage => Platform.isAndroid;
+  bool get _supportsStereoAudio => _useOggStorage || Platform.isIOS;
+  String get _channelAudioExtension => _useOggStorage ? 'ogg' : 'wav';
+  String get _leftChannelAudioName => 'left_channel.$_channelAudioExtension';
+  String get _rightChannelAudioName => 'right_channel.$_channelAudioExtension';
+  String get _stereoAudioName => 'stereo_play.$_channelAudioExtension';
+  String get _processedMonoAudioName => 'processed_mono.$_channelAudioExtension';
   String get _recordAudioName =>
       _useOggStorage ? 'record_play.ogg' : _recordWavName;
   String get _transferAudioName =>
@@ -137,19 +145,24 @@ class _MyHomePageState extends State<MyHomePage> {
   File? _transferPcmFile;
   IOSink? _recordPcmSink;
   IOSink? _transferPcmSink;
-  OggOpusWriter? _recordOggWriter;
-  OggOpusWriter? _transferOggWriter;
+  final _packetAudioWriters = <String, Map<AudioChannel?, OpusPacketFile>>{};
+  final _stereoRawOpusWriters = <String, RawOpusWriter>{};
   RawOpusWriter? _recordRawOpusWriter;
   RawOpusWriter? _transferRawOpusWriter;
   StreamSubscription<Map<String, dynamic>>? _audioSubscription;
   final AudioTaskQueue _recordAudioQueue = AudioTaskQueue();
   final AudioTaskQueue _transferAudioQueue = AudioTaskQueue();
+  final AudioTaskQueue _packetAudioSaveQueue = AudioTaskQueue();
   bool _recordStarting = false;
   bool _transferStarting = false;
   Future<void>? _recordFinishRequest;
   bool _recordAudioFinished = false;
   bool _recordAudioExists = false;
   bool _transferAudioExists = false;
+  bool _leftChannelAudioExists = false;
+  bool _rightChannelAudioExists = false;
+  bool _stereoAudioExists = false;
+  bool _processedMonoAudioExists = false;
   bool _audioExportInProgress = false;
   String _appVersion = '';
   DeviceLocalizations _strings = const DeviceLocalizations();
@@ -222,46 +235,72 @@ class _MyHomePageState extends State<MyHomePage> {
       if (event.containsKey('audio')) {
         final audioType = event['audioType'] as String? ?? AudioDataType.record;
         final frame = event['audio'] as List<int>;
-        if (audioType == AudioDataType.file) {
-          await _transferAudioQueue.run(
-            () => _processAudioFrame(frame, audioType),
-          );
-        } else {
-          await _recordAudioQueue.run(
-            () => _processAudioFrame(frame, audioType),
-          );
-        }
-        _logAudioProgress(frame, audioType);
+        final channel = event['audioChannel'] as AudioChannel?;
+        final queue = _isRecordAudio(audioType)
+            ? _recordAudioQueue
+            : _transferAudioQueue;
+        if (channel != null && !_supportsStereoAudio) return;
+        await queue.run(() async {
+          await _processAudioFrame(frame, audioType, channel: channel);
+          if (channel == null ||
+              channel == AudioChannel.stereo ||
+              channel == AudioChannel.processedMono) {
+            _logAudioProgress(frame, audioType);
+          }
+        });
         return;
       }
 
       _appendLog(_formatEventLog(event));
 
-      if (event['cmd']?.toString() == '5' &&
-          event['data']?['record_file_state']?.toString() == '0') {
-        _appendLog(
-          '[传输音频] 接收完成: 共 $_transferOpusFrames 帧, '
-          'Opus ${(_transferOpusBytes / 1024).toStringAsFixed(1)}KB, '
-          '${_formatDecodedDuration(_transferPcmSamples)}',
-        );
-        if (_recordPenProvider.audioDecodeAndStoreEnabled) {
-          final message = _useOggStorage
-              ? '[蓝牙调试][文件传输] 传输完成，Ogg封装中，请稍候'
-              : '[蓝牙调试][文件传输] 传输完成，解码中，请稍候';
-          _appendLog(message);
-          Log.d(message);
-          await _transferAudioQueue.run(_finishTransferAudio);
+      final cmd = event['cmd']?.toString();
+      if (cmd == '5' &&
+          !_recordPenProvider.isFileTransferring &&
+          !_recordPenProvider.isAwaitingFileStop &&
+          !_recordPenProvider.hasFileTransferResumePoint) {
+        final fileState = event['data']?['record_file_state']?.toString();
+        final succeeded =
+            event['state'] == null || event['state']?.toString() == '0';
+        if (fileState == '0' && succeeded) {
+          await _transferAudioQueue.run(_completeTransferAudio);
+        } else if (_supportsStereoAudio &&
+            (!succeeded || terminalRecordFileStates.contains(fileState))) {
+          await _transferAudioQueue.run(() async {
+            await _discardAudio(AudioDataType.file);
+            await _refreshAudioExists();
+          });
         }
+      }
+      if (_supportsStereoAudio && cmd == '2' &&
+          const {'0', 'false'}.contains(event['data']?['connect_state']?.toString())) {
+        await Future.wait([
+          _recordAudioQueue.run(() async {
+            if (_recordFinishRequest != null) {
+              _recordFinishRequest = null;
+              await _finishRecordAudio();
+            }
+            await _discardAudio(AudioDataType.record);
+          }),
+          _transferAudioQueue.run(() => _discardAudio(AudioDataType.file)),
+        ]);
+        await _refreshAudioExists();
       }
 
       // 设备上报录音结束：cmd=3 record_state=0，或设备按键停止 cmd=8 event=3
-      if (event['cmd']?.toString() == '3' &&
+      if (cmd == '3' &&
           event['data']?['record_state']?.toString() == '0') {
         _scheduleFinishRecordAudio();
       }
-      if (event['cmd']?.toString() == '8' &&
-          event['data']?['event']?.toString() == '3') {
-        _scheduleFinishRecordAudio();
+      if (cmd == '8') {
+        final buttonEvent = event['data']?['event']?.toString();
+        if (buttonEvent == '3') {
+          _scheduleFinishRecordAudio();
+        } else if (_supportsStereoAudio && buttonEvent == '1') {
+          await _recordAudioQueue.run(() async {
+            if (_recordFinishRequest != null) await _finishRecordAudio();
+            await _resetRecordAudio();
+          });
+        }
       }
     });
 
@@ -349,6 +388,7 @@ class _MyHomePageState extends State<MyHomePage> {
     final intervalLog = event['设置传输间隔'];
     if (intervalLog is String) return '[蓝牙调试][传输间隔] $intervalLog';
     final cmd = event['cmd']?.toString();
+    if (cmd == '104') return '[蓝牙调试][贴合模式] $event';
     if (cmd == '100' || cmd == '101' || cmd == '102') {
       final data = event['data'];
       final intervalState = data is Map
@@ -370,6 +410,7 @@ class _MyHomePageState extends State<MyHomePage> {
             '2': 'offset过大',
             '3': '已停止',
             '4': '传输中',
+            '5': '已停止',
           }[state] ??
           'state=$state';
       return '[文件传输] $stateText${name.isNotEmpty ? ' ($name)' : ''}';
@@ -419,11 +460,16 @@ class _MyHomePageState extends State<MyHomePage> {
     if (!_recordPenProvider.audioDecodeAndStoreEnabled) {
       return _useOggStorage ? '未存储' : '未解码/未存储';
     }
-    if (_useOggStorage) {
-      final writer = _isRecordAudio(audioType)
-          ? _recordOggWriter
-          : _transferOggWriter;
-      return '已封装 ${(writer?.durationSeconds ?? 0).toStringAsFixed(1)}秒（Ogg Opus）';
+    final writers = _packetAudioWriters[audioType];
+    if (_useOggStorage || writers != null) {
+      final writer =
+          writers?[AudioChannel.stereo] ??
+          writers?[AudioChannel.processedMono] ??
+          writers?[AudioChannel.left] ??
+          writers?[AudioChannel.right] ??
+          writers?[null];
+      final seconds = (writer?.durationSeconds ?? 0).toStringAsFixed(1);
+      return _useOggStorage ? '已封装 $seconds秒（Ogg Opus）' : '已解码 $seconds秒';
     }
     return '已解码 ${(duration ?? samples / 16000).toStringAsFixed(1)}秒';
   }
@@ -440,38 +486,14 @@ class _MyHomePageState extends State<MyHomePage> {
     try {
       await _recordAudioQueue.run(() async {
         try {
-          await _finishRawOpus(AudioDataType.record, save: false);
-          await _discardOggAudio(_recordOggWriter, _recordAudioName);
-          await _recordPcmSink?.flush();
-          await _recordPcmSink?.close();
+          await _discardAudio(AudioDataType.record);
         } finally {
-          _recordPcmSink = null;
-          _recordOggWriter = null;
           _recordFinishRequest = null;
         }
       });
-      await _finishRawOpus(AudioDataType.file, save: false);
-      if (_useOggStorage) {
-        await _discardOggAudio(_transferOggWriter, _transferAudioName);
-      }
-      await _transferPcmSink?.flush();
-      await _transferPcmSink?.close();
+      await _discardAudio(AudioDataType.file);
     } catch (e) {
       Log.e('关闭音频写入失败: $e');
-    } finally {
-      _transferPcmSink = null;
-      _transferOggWriter = null;
-    }
-  }
-
-  Future<void> _discardOggAudio(OggOpusWriter? writer, String name) async {
-    if (writer == null) return;
-    final dir = await _ensureDirectory();
-    final pending = File('${dir.path}/$name.part');
-    try {
-      await writer.close();
-    } finally {
-      if (await pending.exists()) await pending.delete();
     }
   }
 
@@ -619,11 +641,9 @@ class _MyHomePageState extends State<MyHomePage> {
     _recordFinishRequest = null;
     await _finishRawOpus(AudioDataType.record, save: false);
     _recordRawOpusWriter = RawOpusWriter(File('${dir.path}/$_recordRawOpusName'));
+    await _closePacketAudioWriters(AudioDataType.record, save: false);
     if (_useOggStorage) {
-      await _recordOggWriter?.close();
-      _recordOggWriter = OggOpusWriter(
-        File('${dir.path}/$_recordAudioName.part').openWrite(),
-      );
+      _openPacketAudio(dir, AudioDataType.record, null);
       if (mounted) setState(() => _recordAudioExists = false);
       return;
     }
@@ -651,12 +671,20 @@ class _MyHomePageState extends State<MyHomePage> {
     });
   }
 
-  Future<void> _startTransferFile(String name, {bool Function()? canSend}) async {
+  Future<void> _startTransferFile(
+    String name, {
+    bool Function()? canSend,
+    bool resume = false,
+  }) async {
     await _transferAudioQueue.run(() async {
+      if (canSend?.call() == false || _recordPenProvider.isFileTransferring) return;
+      final offset = resume
+          ? _recordPenProvider.transferResumeOffsetFor(name)
+          : 0;
+      if (offset == null) return;
+      if (!resume) await _resetTransferAudio();
       if (canSend?.call() == false) return;
-      await _resetTransferAudio();
-      if (canSend?.call() == false) return;
-      await _recordPenProvider.sendFileFromPenToPhoneWithOffset(name, 0);
+      await _recordPenProvider.sendFileFromPenToPhoneWithOffset(name, offset);
     });
   }
 
@@ -671,11 +699,9 @@ class _MyHomePageState extends State<MyHomePage> {
     _transferRawOpusWriter = RawOpusWriter(
       File('${dir.path}/$_transferRawOpusName'),
     );
+    await _closePacketAudioWriters(AudioDataType.file, save: false);
     if (_useOggStorage) {
-      await _transferOggWriter?.close();
-      _transferOggWriter = OggOpusWriter(
-        File('${dir.path}/$_transferAudioName.part').openWrite(),
-      );
+      _openPacketAudio(dir, AudioDataType.file, null);
       if (mounted) setState(() => _transferAudioExists = false);
       return;
     }
@@ -725,17 +751,30 @@ class _MyHomePageState extends State<MyHomePage> {
     }
   }
 
-  Future<void> _processAudioFrame(List<int> frame, String audioType) async {
+  Future<void> _processAudioFrame(
+    List<int> frame,
+    String audioType, {
+    AudioChannel? channel,
+  }) async {
     if (!_recordPenProvider.audioDecodeAndStoreEnabled) return;
     try {
-      if (_useOggStorage) {
-        if (_isRecordAudio(audioType)) {
-          if (_recordOggWriter == null) await _resetRecordAudio();
-          await _recordOggWriter!.addPacket(Uint8List.fromList(frame));
-        } else {
-          if (_transferOggWriter == null) await _resetTransferAudio();
-          await _transferOggWriter!.addPacket(Uint8List.fromList(frame));
+      if (_useOggStorage || channel != null) {
+        if (!_useOggStorage) {
+          await _ensurePcmSink(audioType);
+        } else if (!_packetAudioWriters.containsKey(audioType)) {
+          if (_isRecordAudio(audioType)) {
+            await _resetRecordAudio();
+          } else {
+            await _resetTransferAudio();
+          }
         }
+        final dir = await _ensureDirectory();
+        final packet = frame is Uint8List ? frame : Uint8List.fromList(frame);
+        if (channel == AudioChannel.stereo) {
+          await _writeStereoRawOpus(dir, audioType, packet);
+        }
+        final writer = _openPacketAudio(dir, audioType, channel);
+        await writer.addPacket(packet);
         return;
       }
       await _ensurePcmSink(audioType);
@@ -754,6 +793,8 @@ class _MyHomePageState extends State<MyHomePage> {
     } catch (e) {
       if (_useOggStorage) {
         Log.e('[蓝牙调试][Ogg封装][$audioType] 保存失败: $e');
+      } else if (channel != null) {
+        Log.e('[蓝牙调试][双声道音频][$audioType] WAV 保存失败: $e');
       } else {
         Log.e("[$audioType] 解码失败: $e");
       }
@@ -795,10 +836,10 @@ class _MyHomePageState extends State<MyHomePage> {
     if (_recordAudioFinished) return;
     try {
       await _finishRawOpus(AudioDataType.record);
-      if (_useOggStorage) {
-        await _finishOggAudio(AudioDataType.record);
-        return;
+      if (_useOggStorage || _packetAudioWriters.containsKey(AudioDataType.record)) {
+        await _finishPacketAudio(AudioDataType.record);
       }
+      if (_useOggStorage) return;
       await _recordPcmSink?.flush();
       await _recordPcmSink?.close();
       _recordPcmSink = null;
@@ -832,10 +873,10 @@ class _MyHomePageState extends State<MyHomePage> {
     if (!_recordPenProvider.audioDecodeAndStoreEnabled) return;
     try {
       await _finishRawOpus(AudioDataType.file);
-      if (_useOggStorage) {
-        await _finishOggAudio(AudioDataType.file);
-        return;
+      if (_useOggStorage || _packetAudioWriters.containsKey(AudioDataType.file)) {
+        await _finishPacketAudio(AudioDataType.file);
       }
+      if (_useOggStorage) return;
       await _transferPcmSink?.flush();
       await _transferPcmSink?.close();
       _transferPcmSink = null;
@@ -865,28 +906,123 @@ class _MyHomePageState extends State<MyHomePage> {
     }
   }
 
-  Future<void> _finishOggAudio(String audioType) async {
-    final isRecord = _isRecordAudio(audioType);
-    final writer = isRecord ? _recordOggWriter : _transferOggWriter;
-    if (writer == null) return;
-    final name = isRecord ? _recordAudioName : _transferAudioName;
-    if (isRecord) {
-      _recordOggWriter = null;
-    } else {
-      _transferOggWriter = null;
-    }
-    final dir = await _ensureDirectory();
-    final pending = File('${dir.path}/$name.part');
+  Future<void> _completeTransferAudio() async {
+    _appendLog(
+      '[传输音频] 接收完成: 共 $_transferOpusFrames 帧, '
+      'Opus ${(_transferOpusBytes / 1024).toStringAsFixed(1)}KB, '
+      '${_formatDecodedDuration(_transferPcmSamples)}',
+    );
+    if (!_recordPenProvider.audioDecodeAndStoreEnabled) return;
+    final message = _useOggStorage
+        ? '[蓝牙调试][文件传输] 传输完成，Ogg封装中，请稍候'
+        : '[蓝牙调试][文件传输] 传输完成，解码中，请稍候';
+    _appendLog(message);
+    Log.d(message);
+    await _finishTransferAudio();
+  }
+
+  OpusPacketFile _openPacketAudio(
+    Directory dir,
+    String audioType,
+    AudioChannel? channel,
+  ) {
+    final writers = _packetAudioWriters.putIfAbsent(audioType, () => {});
+    return writers.putIfAbsent(channel, () {
+      final name = switch (channel) {
+        AudioChannel.left => _leftChannelAudioName,
+        AudioChannel.right => _rightChannelAudioName,
+        AudioChannel.stereo => _stereoAudioName,
+        AudioChannel.processedMono => _processedMonoAudioName,
+        null => _isRecordAudio(audioType) ? _recordAudioName : _transferAudioName,
+      };
+      final file = File('${dir.path}/$name');
+      final channels = channel == AudioChannel.stereo ? 2 : 1;
+      if (!_useOggStorage) {
+        return WavOpusFile(file, source: audioType, channels: channels);
+      }
+      return OggOpusFile(
+        file,
+        pending: channel == null ? null : File('${file.path}.$audioType.part'),
+        channels: channels,
+      );
+    });
+  }
+
+  Future<void> _writeStereoRawOpus(
+    Directory dir,
+    String audioType,
+    Uint8List packet,
+  ) async {
+    final writer = _stereoRawOpusWriters.putIfAbsent(audioType, () {
+      final file = File('${dir.path}/$_stereoRawOpusName');
+      return RawOpusWriter(
+        file,
+        pending: File('${file.path}.$audioType.part'),
+      );
+    });
     try {
-      await writer.close();
-      if (writer.durationSeconds == 0) return;
-      await pending.rename('${dir.path}/$name');
-    } finally {
-      if (await pending.exists()) await pending.delete();
+      await writer.add(packet);
+    } catch (error) {
+      Log.e('[蓝牙调试][双声道原始Opus][$audioType] 写入失败: $error');
     }
-    if (isRecord) _recordAudioFinished = true;
+  }
+
+  Future<List<String>> _closePacketAudioWriters(
+    String audioType, {
+    required bool save,
+  }) async {
+    final writers = _packetAudioWriters.remove(audioType);
+    final rawWriter = _stereoRawOpusWriters.remove(audioType);
+    try {
+      await rawWriter?.close(save: save);
+    } catch (error) {
+      Log.e('[蓝牙调试][双声道原始Opus][$audioType] 结束保存失败: $error');
+    }
+    final savedNames = <String>[];
+    if (writers == null) return savedNames;
+    for (final writer in writers.values) {
+      final name = writer.file.uri.pathSegments.last;
+      try {
+        if (await writer.close(save: save)) savedNames.add(name);
+      } catch (error) {
+        Log.e('[蓝牙调试][音频保存][$audioType] $name 写入失败: $error');
+      }
+    }
+    return savedNames;
+  }
+
+  Future<void> _discardAudio(String audioType) async {
+    await _finishRawOpus(audioType, save: false);
+    await _closePacketAudioWriters(audioType, save: false);
+    final isRecord = _isRecordAudio(audioType);
+    final sink = isRecord ? _recordPcmSink : _transferPcmSink;
+    if (isRecord) {
+      _recordPcmSink = null;
+      _recordPcmFile = null;
+    } else {
+      _transferPcmSink = null;
+      _transferPcmFile = null;
+    }
+    try {
+      await sink?.close();
+    } catch (error) {
+      Log.e('[蓝牙调试][音频保存][$audioType] 关闭 PCM 失败: $error');
+    }
+  }
+
+  Future<void> _finishPacketAudio(String audioType) async {
+    final isRecord = _isRecordAudio(audioType);
+    // 两个来源各自写入临时文件，按完成顺序更新共用的播放和分享文件。
+    List<String> savedNames = [];
+    await _packetAudioSaveQueue.run(() async {
+      savedNames = await _closePacketAudioWriters(audioType, save: true);
+    });
+    if (isRecord && savedNames.isNotEmpty) _recordAudioFinished = true;
     await _refreshAudioExists();
-    final message = '[蓝牙调试][${isRecord ? '录音' : '文件传输'}] Ogg封装完成，已保存: $name';
+    if (savedNames.isEmpty) return;
+    final name = savedNames.join('、');
+    final format = _useOggStorage ? 'Ogg 封装' : 'WAV 解码';
+    final message = '[蓝牙调试][${isRecord ? '录音' : '文件传输'}] $format完成，已保存: $name';
     _appendLog(message);
     Log.d(message);
     if (!mounted) return;
@@ -899,17 +1035,36 @@ class _MyHomePageState extends State<MyHomePage> {
   Future<void> _refreshAudioExists() async {
     final dir = await _ensureDirectory();
     final recordExists =
-        (!_useOggStorage || _recordOggWriter == null) &&
+        _packetAudioWriters[AudioDataType.record]?[null] == null &&
         await File('${dir.path}/$_recordAudioName').exists();
     final transferExists =
-        (!_useOggStorage || _transferOggWriter == null) &&
+        _packetAudioWriters[AudioDataType.file]?[null] == null &&
         await File('${dir.path}/$_transferAudioName').exists();
+    final leftExists =
+        _supportsStereoAudio &&
+        await File('${dir.path}/$_leftChannelAudioName').exists();
+    final rightExists =
+        _supportsStereoAudio &&
+        await File('${dir.path}/$_rightChannelAudioName').exists();
+    final stereoExists =
+        _supportsStereoAudio && await File('${dir.path}/$_stereoAudioName').exists();
+    final processedMonoExists =
+        _supportsStereoAudio &&
+        await File('${dir.path}/$_processedMonoAudioName').exists();
     if (!mounted) return;
     if (recordExists != _recordAudioExists ||
-        transferExists != _transferAudioExists) {
+        transferExists != _transferAudioExists ||
+        leftExists != _leftChannelAudioExists ||
+        rightExists != _rightChannelAudioExists ||
+        stereoExists != _stereoAudioExists ||
+        processedMonoExists != _processedMonoAudioExists) {
       setState(() {
         _recordAudioExists = recordExists;
         _transferAudioExists = transferExists;
+        _leftChannelAudioExists = leftExists;
+        _rightChannelAudioExists = rightExists;
+        _stereoAudioExists = stereoExists;
+        _processedMonoAudioExists = processedMonoExists;
       });
     }
   }
@@ -953,6 +1108,19 @@ class _MyHomePageState extends State<MyHomePage> {
         (_strings.transferAudio, _transferAudioName),
         (_strings.rawOpusAudio(_strings.liveRecording), _recordRawOpusName),
         (_strings.rawOpusAudio(_strings.transferAudio), _transferRawOpusName),
+        if (_supportsStereoAudio) ...[
+          (_strings.leftChannel, _leftChannelAudioName),
+          (_strings.rightChannel, _rightChannelAudioName),
+          (
+            _useOggStorage ? _strings.stereoOggAudio : _strings.stereoAudio,
+            _stereoAudioName,
+          ),
+          (
+            _useOggStorage ? _strings.processedMonoOggAudio : _strings.processedMonoAudio,
+            _processedMonoAudioName,
+          ),
+          (_strings.rawOpusAudio(_strings.stereoAudio), _stereoRawOpusName),
+        ],
       ]) {
         final file = File('${dir.path}/$name');
         if (await AudioFileExporter.isSaved(file)) files[label] = file;
@@ -997,12 +1165,9 @@ class _MyHomePageState extends State<MyHomePage> {
   @override
   void dispose() {
     unawaited(_audioSubscription?.cancel());
-    unawaited(_recordAudioQueue.run(
-      () => _finishRawOpus(AudioDataType.record, save: false),
-    ));
-    unawaited(_transferAudioQueue.run(
-      () => _finishRawOpus(AudioDataType.file, save: false),
-    ));
+    _recordFinishRequest = null;
+    unawaited(_recordAudioQueue.run(() => _discardAudio(AudioDataType.record)));
+    unawaited(_transferAudioQueue.run(() => _discardAudio(AudioDataType.file)));
     _transferTestRunner.dispose();
     _otaRunner.dispose();
     _bkOtaRunner.dispose();
@@ -1179,6 +1344,19 @@ class _MyHomePageState extends State<MyHomePage> {
       context,
     ).showSnackBar(SnackBar(content: Text(_strings.selectTransferFileFirst)));
     return null;
+  }
+
+  Future<void> _transferSelectedFile({bool resume = false}) async {
+    final name = _requireSelectedTransferFile();
+    if (name == null || _transferStarting) return;
+    _transferStarting = true;
+    try {
+      await _startTransferFile(name, resume: resume);
+    } catch (e) {
+      Log.e('[蓝牙调试][文件传输] 启动传输失败: $e');
+    } finally {
+      _transferStarting = false;
+    }
   }
 
   Future<void> _pickOtaFirmware() async {
@@ -1480,6 +1658,7 @@ class _MyHomePageState extends State<MyHomePage> {
                     ],
                   ),
                   functionBuilder: _buildFunction,
+                  showStereoPlayback: _supportsStereoAudio,
                 ),
               ),
             ),
@@ -1561,20 +1740,10 @@ class _MyHomePageState extends State<MyHomePage> {
         if (!confirmed || !mounted) return;
         await provider.deleteAllFile();
       }),
-      31 => _buttonItem(_strings.transferFile, () async {
-        final name = _requireSelectedTransferFile();
-        if (name == null || _transferStarting) return;
-        _transferStarting = true;
-        try {
-          await _startTransferFile(name);
-        } catch (e) {
-          Log.e('[蓝牙调试][文件传输] 启动传输失败: $e');
-        } finally {
-          _transferStarting = false;
-        }
-      }),
+      31 => _buttonItem(_strings.transferFile, _transferSelectedFile),
       32 => _buttonItem(_strings.stopTransfer, () {
-        final name = _requireSelectedTransferFile();
+        final name =
+            provider.activeTransferFileName ?? _requireSelectedTransferFile();
         if (name != null) {
           _runDeviceSetting(_strings.stopTransfer, () => provider.stopTransferFile(name));
         }
@@ -1666,6 +1835,35 @@ class _MyHomePageState extends State<MyHomePage> {
         child: _buttonItem(_strings.setTransferInterval, _showSetTransferIntervalDialog),
       ),
       66 => _buttonItem(_strings.shareAudio, _shareAudio, enabled: !_audioExportInProgress),
+      67 => _buttonItem(
+        _strings.playLeftChannel,
+        () => _playAudio(_leftChannelAudioName, _strings.leftChannel),
+        enabled: _leftChannelAudioExists,
+      ),
+      68 => _buttonItem(
+        _strings.playRightChannel,
+        () => _playAudio(_rightChannelAudioName, _strings.rightChannel),
+        enabled: _rightChannelAudioExists,
+      ),
+      69 => _buttonItem(
+        _strings.playStereoAudio,
+        () => _playAudio(_stereoAudioName, _strings.stereoAudio),
+        enabled: _stereoAudioExists,
+      ),
+      70 => _buttonItem(
+        _strings.playProcessedMonoAudio,
+        () => _playAudio(
+          _processedMonoAudioName,
+          _useOggStorage ? _strings.processedMonoOggAudio : _strings.processedMonoAudio,
+        ),
+        enabled: _processedMonoAudioExists,
+      ),
+      71 => _buttonItem(
+        _strings.resumeTransfer,
+        () => _transferSelectedFile(resume: true),
+        enabled:
+            provider.transferResumeOffsetFor(provider.transFileName) != null,
+      ),
       _ => throw ArgumentError.value(id, 'id', '未配置的 Demo 功能编号'),
     };
   }

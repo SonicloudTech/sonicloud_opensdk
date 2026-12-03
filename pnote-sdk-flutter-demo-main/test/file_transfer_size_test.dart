@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/services.dart';
@@ -78,11 +79,12 @@ void main() {
     WidgetTester tester, [
     String? name = 'a.opus',
     int state = 0,
+    int result = 0,
   ]) => emit(
     tester,
     jsonEncode({
       'cmd': 5,
-      'state': 0,
+      'state': result,
       'data': {if (name != null) 'name': name, 'record_file_state': state},
     }),
   );
@@ -173,5 +175,115 @@ void main() {
     await finish(tester, 'a.opus', 3);
     await finish(tester);
     expect(checks, isEmpty);
+  });
+
+  sizeTest('resume uses the accumulated byte count at each successful stop', (
+    tester,
+    provider,
+    checks,
+  ) async {
+    final starts = <Object?>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'startGetFile') starts.add(call.arguments);
+      return null;
+    });
+    await files(tester);
+    provider.setAudioDecodeAndStoreEnabled(false);
+    await provider.sendFileFromPenToPhoneWithOffset('a.opus', 0);
+    await audio(tester, 160);
+    await provider.stopTransferFile('a.opus');
+    expect(provider.isFileTransferring, isFalse);
+    expect(provider.transferResumeOffsetFor('a.opus'), isNull);
+    await finish(tester, 'other.opus', 3);
+    expect(provider.transferResumeOffsetFor('a.opus'), isNull);
+    await audio(tester, 240);
+    await finish(tester, 'a.opus', 5);
+    expect(provider.isFileTransferring, isFalse);
+    await audio(tester, 40);
+    await finish(tester);
+    expect(provider.audioReceivedBytes(AudioDataType.file), 400);
+    expect(provider.transferResumeOffsetFor('other.opus'), isNull);
+    await provider.sendFileFromPenToPhoneWithOffset(
+      'a.opus',
+      provider.transferResumeOffsetFor('a.opus')!,
+    );
+    await audio(tester, 80);
+    await finish(tester, null, 3);
+    await provider.sendFileFromPenToPhoneWithOffset(
+      'a.opus',
+      provider.transferResumeOffsetFor('a.opus')!,
+    );
+    await audio(tester, 408);
+    await finish(tester);
+
+    expect(starts, [
+      {'fileName': 'a.opus', 'offset': 0},
+      {'fileName': 'a.opus', 'offset': 400},
+      {'fileName': 'a.opus', 'offset': 480},
+    ]);
+    expect(checks.single.matches, isTrue);
+    expect(provider.transferResumeOffsetFor('a.opus'), isNull);
+
+    await provider.sendFileFromPenToPhoneWithOffset('a.opus', 0);
+    await audio(tester, 40);
+    await finish(tester, 'a.opus', 5, 1);
+    expect(provider.transferResumeOffsetFor('a.opus'), isNull);
+  });
+
+  for (final stopState in [3, 5]) {
+    sizeTest('late stop reply $stopState leaves a restarted file active', (
+      tester,
+      provider,
+      checks,
+    ) async {
+      final stopCommand = Completer<void>();
+      final commands = <String>[];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        commands.add(call.method);
+        if (call.method == 'stopGetFile') await stopCommand.future;
+        return null;
+      });
+      await files(tester);
+      await provider.sendFileFromPenToPhoneWithOffset('a.opus', 0);
+      final states = <int>[];
+      final subscription = provider.streamController.stream.listen((event) {
+        if (event['cmd'] == 5) states.add(event['data']['record_file_state']);
+      });
+      final stopping = provider.stopTransferFile('a.opus');
+      try {
+        expect(provider.isFileTransferring, isFalse);
+        await provider.sendFileFromPenToPhoneWithOffset('a.opus', 0);
+        expect(commands, ['startGetFile', 'stopGetFile', 'startGetFile']);
+        await audio(tester, 400);
+        await finish(tester, 'a.opus', stopState);
+        expect(provider.isFileTransferring, isTrue);
+        expect(provider.transferResumeOffsetFor('a.opus'), isNull);
+        expect(states, isEmpty);
+        await audio(tester, 488);
+        await finish(tester);
+        expect(checks.single.matches, isTrue);
+      } finally {
+        stopCommand.complete();
+        await stopping;
+        await tester.runAsync(subscription.cancel);
+      }
+    });
+  }
+
+  sizeTest('a failed stop command restores the active transfer', (
+    tester,
+    provider,
+    checks,
+  ) async {
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'stopGetFile') throw PlatformException(code: 'failed');
+      return null;
+    });
+    await provider.sendFileFromPenToPhoneWithOffset('a.opus', 0);
+    final stopping = provider.stopTransferFile('a.opus');
+    final failure = expectLater(stopping, throwsA(isA<PlatformException>()));
+    expect(provider.isFileTransferring, isFalse);
+    await failure;
+    expect(provider.isFileTransferring, isTrue);
   });
 }

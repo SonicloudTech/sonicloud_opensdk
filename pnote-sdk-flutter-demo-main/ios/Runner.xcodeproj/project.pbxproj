@@ -16,6 +16,7 @@
 		97C146FE1CF9000F007C117D /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 97C146FD1CF9000F007C117D /* Assets.xcassets */; };
 		97C147011CF9000F007C117D /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 97C146FF1CF9000F007C117D /* LaunchScreen.storyboard */; };
 		9E59BA0D53B2810EF2475EA8 /* Pods_RunnerTests.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = D8B7A893A1139724CF92D976 /* Pods_RunnerTests.framework */; };
+		B78E00A10000000000000001 /* SileroVAD.framework in Embed Frameworks */ = {isa = PBXBuildFile; fileRef = B78E00A10000000000000002 /* SileroVAD.framework */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -35,6 +36,7 @@
 			dstPath = "";
 			dstSubfolderSpec = 10;
 			files = (
+				B78E00A10000000000000001 /* SileroVAD.framework in Embed Frameworks */,
 			);
 			name = "Embed Frameworks";
 			runOnlyForDeploymentPostprocessing = 0;
@@ -63,16 +65,30 @@
 		97C146FD1CF9000F007C117D /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		97C147001CF9000F007C117D /* Base */ = {isa = PBXFileReference; lastKnownFileType = file.storyboard; name = Base; path = Base.lproj/LaunchScreen.storyboard; sourceTree = "<group>"; };
 		97C147021CF9000F007C117D /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		B78E00A10000000000000002 /* SileroVAD.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; name = SileroVAD.framework; path = "Runner/sonilib/SileroVAD.xcframework/ios-arm64/SileroVAD.framework"; sourceTree = SOURCE_ROOT; };
 		BB639EBB8DF882830D8212D5 /* Pods_Runner.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = Pods_Runner.framework; sourceTree = BUILT_PRODUCTS_DIR; };
 		D8B7A893A1139724CF92D976 /* Pods_RunnerTests.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = Pods_RunnerTests.framework; sourceTree = BUILT_PRODUCTS_DIR; };
 		EF217A97C0F335C1D61FE3DB /* Pods-Runner.release.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-Runner.release.xcconfig"; path = "Target Support Files/Pods-Runner/Pods-Runner.release.xcconfig"; sourceTree = "<group>"; };
 		F4BE0EA7549BC00F48FD9B45 /* Pods-Runner.debug.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-Runner.debug.xcconfig"; path = "Target Support Files/Pods-Runner/Pods-Runner.debug.xcconfig"; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
+/* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
+		B78E00A10000000000000003 /* Exceptions for "sonilib" folder in "Runner" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				SileroVAD.xcframework,
+				SileroVAD.xcframework.zip,
+				"SileroVAD链接说明.md",
+			);
+			target = 97C146ED1CF9000F007C117D /* Runner */;
+		};
+/* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
+
 /* Begin PBXFileSystemSynchronizedRootGroup section */
 		158A44772EFA392400E6B26C /* sonilib */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			exceptions = (
+				B78E00A10000000000000003 /* Exceptions for "sonilib" folder in "Runner" target */,
 			);
 			explicitFileTypes = {
 			};
@@ -106,6 +122,7 @@
 		10302B6C32B707CBEFCF7B1A /* Frameworks */ = {
 			isa = PBXGroup;
 			children = (
+				B78E00A10000000000000002 /* SileroVAD.framework */,
 				BB639EBB8DF882830D8212D5 /* Pods_Runner.framework */,
 				D8B7A893A1139724CF92D976 /* Pods_RunnerTests.framework */,
 			);

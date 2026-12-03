@@ -7,3 +7,7 @@
 ///   flutter run --flavor bk --dart-define=DEVICE_AES256GCM=true
 const bool deviceAes256Gcm =
     bool.fromEnvironment('DEVICE_AES256GCM', defaultValue: false);
+
+/// cmd=5 的停止状态：3 为其他停止，5 为 stopGetFile 停止。
+const stoppedRecordFileStates = {'3', '5'};
+const terminalRecordFileStates = {'0', '1', '2', ...stoppedRecordFileStates};
