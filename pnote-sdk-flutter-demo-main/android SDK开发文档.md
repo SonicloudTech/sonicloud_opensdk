@@ -1,5 +1,7 @@
 # SDK开发文档
 
+2026-11-26 更新双声道回调和 201 设备手机贴合模式说明。
+
 接口说明更新：2026-11-11。本次补充杰理设备心跳接口与回调、离线文件传输间隔设置，以及 AuthKey 修改与解绑说明。
 
 ## 一、集成SDK
@@ -107,7 +109,7 @@ public interface DeviceDataListener {
     
     注：如果设备端关机等情况断开连接，SDK也会主动上报断开连接的数据；
 
-#### AuthKey 认证（C10 新增）
+#### AuthKey 认证
 
 以下接口用于支持 AuthKey 的设备，调用前需完成 SDK 初始化并保持蓝牙连接。
 
@@ -148,9 +150,13 @@ PNote.authkeyConnect(authkey);
 
 认证使用设备当前 AuthKey，调用 `authkeyConnect` 后需等待设备回调（`cmd=31`）并确认认证成功，再执行需要认证的操作。
 
-#### 修改 AuthKey 与解绑
+#### 修改与重置 AuthKey
 
-以下接口用于支持 AuthKey 的设备，在蓝牙连接并完成当前 AuthKey 认证后调用：
+修改和重置 AuthKey 都按以下步骤操作。
+
+1. 通过蓝牙连接设备。
+2. 使用设备当前的 AuthKey 调用 `authkeyConnect`，等待 `cmd=31` 回调并确认认证成功。
+3. 保持蓝牙连接，调用 `ResetAuthkey` 修改为新的 AuthKey，或调用 `UnbondAuthkey` 解绑并重置为出厂默认 AuthKey。
 
 ```java
 /// 修改为新的 AuthKey，参数格式及无效参数处理同 authkeyConnect
@@ -169,7 +175,9 @@ public static void UnbondAuthkey();
 
 回调结构与 `cmd=31` 相同，仅 `cmd` 不同。`authkey_state` 为设备返回的操作结果 Code，以十进制字符串上报，具体含义以设备固件协议为准；认证、修改和解绑均不能仅凭顶层 `state=0` 判断成功。
 
-确认修改成功后，后续认证使用新 AuthKey；确认解绑成功后，后续认证使用设备出厂默认 AuthKey。
+设备确认操作成功后，修改或重置将在下一次蓝牙连接时生效。下次连接后，修改过的设备使用新 AuthKey 认证，重置过的设备使用出厂默认 AuthKey 认证。
+
+**修改 AuthKey 时，请提示用户牢记并妥善保管新的认证码。认证码丢失后无法找回。**
 
 #### 设备名称设置与复位
 
@@ -330,7 +338,7 @@ Demo 在“设置设备名”后提供“重置”按钮，Flutter 通过 `reset
     record_state    0表示没有在录音或者停止录音，1表示正在录音， 2 暂停
     fileName  文件名
     
-    录音数据在onDeviceRecordData接口返回，数据是opus格式，16k，单声道，40字节一帧；
+    单声道录音数据在onDeviceRecordData接口返回，数据是opus格式，16k，40字节一帧；
     
     ** 由录音笔点击按键发起
     
@@ -373,6 +381,43 @@ Demo 在“设置设备名”后提供“重置”按钮，Flutter 通过 `reset
     当app收到event为5的时候，表示录音笔请求暂停录音，app做完成UI及逻辑处理后，调用pauseBtnBackRecord函数，录音笔进入暂停录音操作；
     当app收到event为7的时候，表示录音笔请求继续录音，app做完成UI及逻辑处理后，调用continueBtnBackRecord函数，录音笔进入继续录音操作；
 
+#### 双声道音频回调
+
+SDK 识别到双声道输入后，通过 `DeviceDataListener.onDeviceStereoAudioData(int type, int sourceType, byte[] data)` 返回数据。`sourceType=0`（`AUDIO_SOURCE_REALTIME`）表示实时录音，`sourceType=1`（`AUDIO_SOURCE_FILE`）表示离线文件传输。
+
+| `type` | `sourceType` | `data`                                                                                        |
+| --- | --- |-----------------------------------------------------------------------------------------------|
+| `0`（`AUDIO_VOICE_MIXED_MONO`） | `0` | 实时处理后的单声道音频。每次返回一个 48 kHz、20 ms 的裸 Opus 包，包长可变。                                               |
+| `1`（`AUDIO_CHANNEL_ORIGINAL_STEREO`） | `1` | 离线文件的原始双声道音频。每次返回解密后、拆分前的完整 80 字节、20 ms 裸 Opus 包，保留设备填充。                                      |
+| `2`（`AUDIO_RIGHT_VAD_RESULT`） | `0` | 实时通话人声检测结果。`data` 为单字节数组，`data[0]` 的 `0` 表示无人声，`1` 表示有人声，`2` 表示检测不可用（例如 Android 7.0 以下或推理失败）。 |
+
+离线文件传输从包中间开始时，原始双声道回调从下一个完整包开始。
+
+左右声道回调 `onDeviceStereoChannelDebugData`。
+
+#### 201 设备手机贴合模式切换（`cmd=104`）
+
+201 设备主动上报手机贴合模式。SDK 通过 `DeviceDataListener.onDeviceDataEvent(String data)` 返回 JSON，例如已贴合时收到：
+
+```json
+{
+  "cmd": "104",
+  "state": "0",
+  "data": {
+    "mode": "1"
+  }
+}
+```
+
+| `data.mode` | 含义 | SDK 行为 |
+| --- | --- | --- |
+| `"0"` | 未贴合手机 | 关闭实时右声道人声检测，清除待检测音频。 |
+| `"1"` | 已贴合手机 | 开启实时右声道人声检测，每累计 3 秒实时双声道音频后，由 SDK 在后台线程回调一次检测结果。 |
+
+SDK 在当前连接内保存模式，断开连接时关闭检测。SDK 对每条有效模式上报自动回复成功（`0x00`），包括同一模式的重复上报。App 可读取 `data.mode` 同步界面。
+
+实时处理后单声道持续通过 `type=0` 输出。最近一次检测到人声且混音成功时输出混音。检测关闭、首个结果返回前、无人声、检测不可用或混音失败时，输出对应的左声道音频。
+
 ### 3、文件操作
 
     /// 获取文件列表
@@ -407,6 +452,9 @@ Demo 在“设置设备名”后提供“重置”按钮，Flutter 通过 `reset
     /// 开始传输录音文件  参数fileName  文件名，非空， 参数offset，偏移量，从哪里开始传递，参数end，传递到哪里截止，end 要比offset 大
     public static void startGetFileByFromToEnd(String fileName, int offset, int end);
     
+    /// 停止传输录音文件  参数fileName  文件名，非空，
+    public static void stopGetFile(String fileName);
+
     结果在onDeviceDataEvent接口返回，文件传输数据json格式：
     {
       "cmd":"cmd",
@@ -421,12 +469,9 @@ Demo 在“设置设备名”后提供“重置”按钮，Flutter 通过 `reset
     名称    描述
     cmd    标记：5
     state    标记：0 表示正常，非0表示异常
-    record_file_state    0：传输完成； 1：文件不存在； 2：offset过大（预留）； 3：其他停止 4 : 传输中
+    record_file_state    0：传输完成； 1：文件不存在； 2：offset过大（预留）； 3：其他停止 4 : 传输中 5: stopGetFile方法停止
     name    文件名称
-    
-    /// 停止传输录音文件  参数fileName  文件名，非空，
-    public static void stopGetFile(String fileName);
-    
+
     
     ///删除录音笔文件   参数文件名，文件名非空
     public static void deleteReordFile(String fileName);
@@ -477,7 +522,7 @@ Java / Kotlin 的 `byte` / `Byte` 为有符号类型，`128–255` 毫秒需先�
 
 `offline_transfer_interval_state`：`0` 表示设置成功，`1` 表示设置失败。方法返回仅表示调用已完成，需等待设备回调确认设置结果。
 
-### 4、WIFI操作管理
+### 4、WIFI操作管理（建议使用快速连接设备 Wi-Fi）
 
     /// 获取是否连接上设备WiFi
     public static void getDeviceWiFiState();
@@ -485,13 +530,13 @@ Java / Kotlin 的 `byte` / `Byte` 为有符号类型，`128–255` 毫秒需先�
     /// 获取WiFi热点是否被手机连接上
     public static void getWiFiHotspotState();
     操作成功后，会在cmd 12的接口返回WiFi状态:4 有手机连接设备WiFi热点   5当前没有手机连接设备WiFi热点
-    /// 打开WiFi
+    /// 打开WiFi（建议使用快速连接设备 Wi-Fi）
     public static void openWiFi();
     操作成功后，会在cmd 12的接口返回WiFi状态:0表示WiFi热点打开 1 表示WiFi热点关闭
     /// 关闭WiFi
     public static void closeWiFi();
     操作成功后，会在cmd 12的接口返回WiFi状态:0表示WiFi热点打开 1 表示WiFi热点关闭
-    /// 连接WiFi
+    /// 连接WiFi（建议使用快速连接设备 Wi-Fi）
     public static void connectDeviceWiFi();
     操作成功后，会在cmd 12的接口返回WiFi状态：2表示WiFi连接成功，3表示WiFi断开连接
     /// 断开WiFi
@@ -517,7 +562,7 @@ Java / Kotlin 的 `byte` / `Byte` 为有符号类型，`128–255` 毫秒需先�
     
     当手机连接上设备WiFi热点的时候，设备也会主动推送cmd为12的json数据:4 有手机连接设备WiFi热点；
 
-#### 快速连接设备 Wi-Fi
+#### 快速连接设备 Wi-Fi（需要断开Wi-Fi或连接失败需调用 disconnectDeviceWiFi + closeWiFi）
 
 当前 SDK 的快速连接仅提供以下三参数方法，不再提供无参或双参重载。有密码和无密码热点均调用此方法，无密码时将 `password` 传为空字符串 `""`。
 
@@ -541,7 +586,7 @@ PNote.quickConnectDeviceWiFi("", 30, 10);
 
 `password` 为设备热点当前密码；连接无密码热点时传入空字符串 `""`。Demo 点击“一键连接WiFi”后弹出与“密码连接”相同的密码输入框，允许留空；确认后将密码原样传入 SDK，取消则不发起连接。2-16个字符[英文、数字]
 
-#### 设置设备热点密码（C10 新增）
+#### 设置设备热点密码
 
 ```java
 public static void SetWifiPassword(String password);
@@ -781,7 +826,7 @@ public static void GetWifi();
 
 ### 6、其它
 
-#### 杰理设备心跳
+#### 设备心跳
 
 以下接口用于支持心跳协议的杰理设备，调用前需保持蓝牙连接。
 
@@ -851,7 +896,7 @@ Demo 的“设备发送”和“自动回复”分别控制设备心跳开关、
 
 #### 设备信息与设置
 
-    ///同步时间, 连接上设备后，需要先调用此方法把app时间同步给录音笔设备
+    /// 连接成功后同步时间，AuthKey 认证成功后再调用一次。SDK 按设备型号处理时间同步。
     public static void syncTime();
     
     ///获取电池电量

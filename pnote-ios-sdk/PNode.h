@@ -13,8 +13,29 @@
 
 #pragma mark -   🟧WindBleDelegate 代理
 
+typedef NS_ENUM(NSInteger, PNoteAudioSource) {
+    PNoteAudioSourceRealtime = 0,
+    PNoteAudioSourceFile = 1,
+};
 
-@protocol WindBleDelegate
+typedef NS_ENUM(NSInteger, PNoteStereoAudioType) {
+    PNoteStereoAudioMixedMono = 0,
+    PNoteStereoAudioOriginalStereo = 1,
+    PNoteStereoAudioRightVADResult = 2,
+};
+
+typedef NS_ENUM(NSInteger, PNoteAudioChannel) {
+    PNoteAudioChannelLeft = 0,
+    PNoteAudioChannelRight = 1,
+};
+
+typedef NS_ENUM(uint8_t, PNoteAudioVADResult) {
+    PNoteAudioVADNoSpeech = 0,
+    PNoteAudioVADSpeech = 1,
+    PNoteAudioVADUnavailable = 2,
+};
+
+@protocol WindBleDelegate <NSObject>
 
 /// 设备数据回调
 - (void)deviceDataEvent:(NSString *)data;
@@ -24,6 +45,13 @@
 - (void)deviceFileData:(NSData *)fileData;
 /// log
 - (void)logInfo:(NSString *)log;
+
+@optional
+/// 实时单声道（可变长度的 20 ms 裸 Opus 包）、离线原始双声道（完整 80 字节包）或单字节 VAD 结果。
+/// VAD 在后台计算，结果在主线程回调。
+- (void)deviceStereoAudioData:(PNoteStereoAudioType)type sourceType:(PNoteAudioSource)sourceType data:(NSData *)data;
+/// 调试用左右声道音频。每帧先左后右，每次返回一个可变长度的 20 ms 裸单声道 Opus 包。
+- (void)deviceStereoChannelDebugData:(PNoteAudioChannel)channel sourceType:(PNoteAudioSource)sourceType data:(NSData *)data;
 @end
 
 #pragma mark -   🟧PNode 蓝牙工具类
@@ -56,16 +84,15 @@
 //获取电池电量
 -(void)getCBC;
 
-///同步时间
+///同步设备时间。
 -(void)syncTime;
-
-/// 设置时间戳，按 4 字节大端原样发送传入值；SDK 不处理时区或时间换算。
--(void)setTimestamp:(uint32_t)timestamp;
 
 /// 设置离线文件传输间隔，单位为毫秒。
 -(void)sendFileTimeInterval:(uint8_t)interval;
 /// 收到 cmd=101 后回复设备心跳。
 -(void)sendBackHeartbeatData;
+/// 设备上报贴合模式时 SDK 自动回复。手动回复时，0 表示成功，1 表示失败。
+-(void)replyPhoneAttachment:(int)code;
 /// 0 关闭，1 开启。其他值抛出 NSInvalidArgumentException。
 -(void)setHeartbeatDataState:(int)state;
 

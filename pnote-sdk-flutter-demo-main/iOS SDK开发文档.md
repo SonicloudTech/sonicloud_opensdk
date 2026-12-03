@@ -1,23 +1,46 @@
 # SDK开发文档
 
-接口说明更新：2026-11-11。本次补充杰理设备心跳接口与回调、离线文件传输间隔设置，以及 AuthKey 修改与解绑说明。
+接口说明于 2026-11-27 更新，补充双声道音频回调、右声道人声检测和 L09 贴合模式回复。
 
 ## 一、集成SDK
 
 ###1.引入libPNote.a到项目
 
+启用右声道人声检测（VAD）时，宿主 App 必须在 Xcode 的 App Target → **General → Frameworks, Libraries, and Embedded Content** 中将随附的 `SileroVAD.xcframework.zip` 解压后添加整个 `SileroVAD.xcframework`，并设为 **Embed & Sign**。参见 [SileroVAD 链接说明](ios/Runner/sonilib/SileroVAD链接说明.md)。
+
 ## 二、SDK初始化
 
-//设备回调的接口，需要实现
-@protocol WindBleDelegate
-/// 设备数据回调
-
+```objc
+@protocol WindBleDelegate <NSObject>
 - (void)deviceDataEvent:(NSString *)data;
-  ///设备实时录音数据 opus格式
 - (void)deviceRecordData:(NSData *)recordData;
-  ///设备文件数据 opus格式
 - (void)deviceFileData:(NSData *)fileData;
-  @end
+- (void)logInfo:(NSString *)log;
+
+@optional
+- (void)deviceStereoAudioData:(PNoteStereoAudioType)type sourceType:(PNoteAudioSource)sourceType data:(NSData *)data;
+- (void)deviceStereoChannelDebugData:(PNoteAudioChannel)channel sourceType:(PNoteAudioSource)sourceType data:(NSData *)data;
+@end
+```
+
+`sourceType` 为 `0` 时表示实时录音，为 `1` 时表示离线文件传输。单声道设备继续通过 `deviceRecordData:` 和 `deviceFileData:` 返回数据。
+
+| `deviceStereoAudioData` 的 `type` | 来源 | `data` |
+| --- | --- | --- |
+| `0`（`PNoteStereoAudioMixedMono`） | 实时录音 | 一帧 20 ms 的裸单声道 Opus，长度可变 |
+| `1`（`PNoteStereoAudioOriginalStereo`） | 离线文件 | 完整的 80 字节原始双声道 Opus 包 |
+| `2`（`PNoteStereoAudioRightVADResult`） | 实时录音 | 单字节右声道人声检测结果，`0` 无人声、`1` 有人声、`2` 检测不可用。结果在主线程回调。 |
+
+`deviceStereoChannelDebugData` 每帧先返回左声道（`channel=0`），再返回右声道（`channel=1`）。每次回调传入一个可变长度的 20 ms 裸单声道 Opus 包。
+
+### L09 贴合模式
+
+已连接的 L09 上报贴合模式时，SDK 自动回复成功，并通过 `deviceDataEvent:` 上报 `cmd=104`。`data.mode` 为字符串 `"0"` 或 `"1"`。
+
+```objc
+// 手动回复，0 表示成功，1 表示失败。
+- (void)replyPhoneAttachment:(int)code;
+```
 
 ## 三.方法说明
 
@@ -82,7 +105,7 @@
     
     注：如果设备端关机等情况断开连接，SDK也会主动上报断开连接的数据；
 
-#### AuthKey 认证（C10 新增）
+#### AuthKey 认证
 
 以下接口用于支持 AuthKey 的设备，调用前需完成 SDK 初始化并保持蓝牙连接。
 
@@ -125,9 +148,13 @@ NSString *authkey = @"00112233445566778899aabbccddeeff00112233445566778899aabbcc
 
 认证使用设备当前 AuthKey，调用 `authkeyConnect` 后需等待设备回调（`cmd=31`）并确认认证成功，再执行需要认证的操作。
 
-#### 修改 AuthKey 与解绑
+#### 修改与重置 AuthKey
 
-以下接口用于支持 AuthKey 的设备，在蓝牙连接并完成当前 AuthKey 认证后调用：
+修改和重置 AuthKey 都按以下步骤操作。
+
+1. 通过蓝牙连接设备。
+2. 使用设备当前的 AuthKey 调用 `authkeyConnect:`，等待 `cmd=31` 回调并确认认证成功。
+3. 保持蓝牙连接，调用 `resetAuthkey:` 修改为新的 AuthKey，或调用 `unbondAuthkey` 解绑并重置为出厂默认 AuthKey。
 
 ```objective-c
 /// 修改为新的 AuthKey，参数格式及无效参数处理同 authkeyConnect:
@@ -146,7 +173,9 @@ NSString *authkey = @"00112233445566778899aabbccddeeff00112233445566778899aabbcc
 
 回调结构与 `cmd=31` 相同，仅 `cmd` 不同。`authkey_state` 为设备返回的操作结果 Code，以十进制字符串上报，具体含义以设备固件协议为准；不能仅凭顶层 `state=0` 判断修改或解绑成功。
 
-确认修改成功后，后续认证使用新 AuthKey；确认解绑成功后，后续认证使用设备出厂默认 AuthKey。
+设备确认操作成功后，修改或重置将在下一次蓝牙连接时生效。下次连接后，修改过的设备使用新 AuthKey 认证，重置过的设备使用出厂默认 AuthKey 认证。
+
+**修改 AuthKey 时，请提示用户牢记并妥善保管新的认证码。认证码丢失后无法找回。**
 
 #### 设备名称设置与复位
 
@@ -457,7 +486,7 @@ Demo 的“重置”按钮通过 Flutter `resetDevice()` 调用原生 `resetDevi
 
 `offline_transfer_interval_state`：`0` 表示设置成功，`1` 表示设置失败。方法返回仅表示调用已完成，需等待设备回调确认设置结果。
 
-### 4、WIFI操作管理
+### 4、WIFI操作管理（建议使用快速连接设备 Wi-Fi）
 
     /// 获取是否连接上设备WiFi
     -(void) getDeviceWiFiState();
@@ -467,7 +496,7 @@ Demo 的“重置”按钮通过 Flutter `resetDevice()` 调用原生 `resetDevi
     -(void) getWiFiHotspotState();
     操作成功后，会在cmd 12的接口返回WiFi状态:4 有手机连接设备WiFi热点   5当前没有手机连接设备WiFi热点
     
-    /// 打开WiFi
+    /// 打开WiFi（建议使用快速连接设备 Wi-Fi）
     -(void)openWiFi;
     操作成功后，会在cmd 12的接口返回WiFi状态:0表示WiFi热点打开 1 表示WiFi热点关闭
     
@@ -475,7 +504,7 @@ Demo 的“重置”按钮通过 Flutter `resetDevice()` 调用原生 `resetDevi
     -(void)closeWiFi;
     操作成功后，会在cmd 12的接口返回WiFi状态:0表示WiFi热点打开 1 表示WiFi热点关闭
     
-    /// 连接WiFi
+    /// 连接WiFi（建议使用快速连接设备 Wi-Fi）
     -(void) connectDeviceWiFi();
     操作成功后，会在cmd 12的接口返回WiFi状态：2表示WiFi连接成功，3表示WiFi断开连接
     
@@ -503,7 +532,7 @@ Demo 的“重置”按钮通过 Flutter `resetDevice()` 调用原生 `resetDevi
     
     当手机连接上设备WiFi热点的时候，设备也会主动推送cmd为12的json数据:4 有手机连接设备WiFi热点；
 
-#### 快速连接设备 Wi-Fi
+#### 快速连接设备 Wi-Fi（需要断开Wi-Fi或连接失败需调用 disconnectDeviceWiFi + closeWiFi）
 
 当前 SDK 的快速连接仅提供以下三参数方法，不再提供无参或双参方法。有密码和无密码热点均调用此方法，无密码时将 `password` 传为空字符串 `@""`。
 
@@ -528,7 +557,7 @@ Demo 的“重置”按钮通过 Flutter `resetDevice()` 调用原生 `resetDevi
 2-16个字符[英文、数字]
 `password` 为设备热点当前密码；SDK 支持空字符串或 `nil` 连接无密码热点，Demo 统一传入空字符串 `@""`。Demo 点击“一键连接WiFi”后弹出与“密码连接”相同的密码输入框，允许留空；确认后将密码原样传入 SDK，取消则不发起连接。
 
-#### 设置设备热点密码（C10 新增）
+#### 设置设备热点密码
 
 ```objective-c
 -(void)setWifiPassword:(NSString *)password;
@@ -768,7 +797,7 @@ Demo 的“重置”按钮通过 Flutter `resetDevice()` 调用原生 `resetDevi
 
 ### 6、其它
 
-#### 杰理设备心跳
+#### 设备心跳
 
 以下接口用于支持心跳协议的杰理设备，调用前需保持蓝牙连接。
 
@@ -844,7 +873,7 @@ Demo 的“设备发送”和“自动回复”分别控制设备心跳开关、
 
 #### 设备信息与设置
 
-    ///同步时间, 连接上设备后，需要先调用此方法把app时间同步给录音笔设备
+    /// 连接成功后同步时间，AuthKey 认证成功后再调用一次。SDK 按设备型号处理时间同步。
     -(void)syncTime;
     
     ///获取电池电量

@@ -15,6 +15,53 @@ void main() {
     await directory.delete(recursive: true);
   });
 
+  test('pending Opus files only replace the saved file on completion', () async {
+    final file = File('${directory.path}/record_left.ogg');
+    final packets = [Uint8List(27)..[0] = 0xf8, Uint8List(73)..[0] = 0xf8];
+    final completed = OggOpusFile(file);
+    final incoming = OggOpusFile(
+      file,
+      pending: File('${file.path}.file.part'),
+    );
+    await incoming.addPacket(packets.last);
+    for (final packet in packets) {
+      await completed.addPacket(packet);
+    }
+    expect(await file.exists(), isFalse);
+    expect(await completed.close(), isTrue);
+    final saved = await file.readAsBytes();
+    expect(_readPages(saved).last.packets, packets);
+    expect(await incoming.close(), isTrue);
+    final updated = await file.readAsBytes();
+    expect(_readPages(updated).last.packets, [packets.last]);
+
+    final cancelled = OggOpusFile(file);
+    await cancelled.addPacket(packets.first);
+    expect(await cancelled.close(save: false), isFalse);
+    expect(await OggOpusFile(file).close(), isFalse);
+    expect(await file.readAsBytes(), updated);
+    expect(await File('${file.path}.part').exists(), isFalse);
+    expect(await File('${file.path}.file.part').exists(), isFalse);
+  });
+
+  test('stereo Ogg signals two channels and preserves original packets', () async {
+    final file = File('${directory.path}/stereo.ogg');
+    final writer = OggOpusFile(file, channels: 2);
+    final packets = [
+      Uint8List(80)..[0] = 0xfc,
+      Uint8List.fromList([0xfc, ...List.filled(79, 0x7f)]),
+    ];
+    for (final packet in packets) {
+      await writer.addPacket(packet);
+    }
+    expect(await writer.close(), isTrue);
+    final pages = _readPages(await file.readAsBytes());
+    expect(pages.first.body[9], 2);
+    expect(pages.first.body[18], 0);
+    expect(pages.last.packets, packets);
+    expect(pages.last.granule, 1920);
+  });
+
   test(
     'Ogg Opus preserves packets with valid headers, CRC and duration',
     () async {

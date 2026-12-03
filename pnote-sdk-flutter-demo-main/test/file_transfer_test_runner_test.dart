@@ -43,7 +43,7 @@ void main() {
     ],
   });
 
-  Future<void> result(WidgetTester tester, String name, int state) =>
+  Future<void> result(WidgetTester tester, String name, Object state) =>
       emit(tester, {
         'cmd': 5,
         'state': 0,
@@ -337,50 +337,56 @@ void main() {
   transferTest(
     'repeated transfers use the requested count and group failures',
     (tester, provider, runner) async {
-      final run = runner.start(fileName: 'a.opus', repetitions: 3);
+      final run = runner.start(fileName: 'a.opus', repetitions: 4);
       await list(tester);
       await result(tester, 'a.opus', 1);
       await flush(tester, const Duration(seconds: 2));
       await result(tester, 'a.opus', 1);
       await flush(tester, const Duration(seconds: 2));
+      await result(tester, 'a.opus', 5);
+      await flush(tester, const Duration(seconds: 2));
       await audio(tester, 2048);
       await result(tester, 'a.opus', 0);
       await run;
-      expect(transfers(), hasLength(3));
+      expect(transfers(), hasLength(4));
       expect(
         transfers().map((call) => call.arguments['offset']),
         everyElement(0),
       );
-      expect(runner.completed, 3);
+      expect(runner.completed, 4);
       expect(runner.successes, 1);
-      expect(runner.failureCounts, {'文件不存在': 2});
-      expect(report.toString(), contains('单文件重复传输测试 - 重复3次 - a.opus - 2.0KB'));
-      expect(report.toString(), contains('1/3 结果：失败 失败原因：文件不存在'));
-      expect(report.toString(), contains('3/3 结果：成功'));
+      expect(runner.failureCounts, {'文件不存在': 2, '设备停止传输': 1});
+      expect(report.toString(), contains('单文件重复传输测试 - 重复4次 - a.opus - 2.0KB'));
+      expect(report.toString(), contains('1/4 结果：失败 失败原因：文件不存在'));
+      expect(report.toString(), contains('4/4 结果：成功'));
       expect(report.toString(), contains('平均速度：'));
       expect(report.toString(), contains('最高速度：'));
       expect(report.toString(), contains('最低速度：'));
     },
   );
 
-  transferTest('interrupt stops the active transfer and restores storage', (
-    tester,
-    provider,
-    runner,
-  ) async {
-    final run = runner.start(fileName: 'a.opus', repetitions: 3);
-    await list(tester);
-    final stopping = runner.interrupt();
-    await flush(tester);
-    expect(calls.where((call) => call.method == 'stopGetFile'), hasLength(1));
-    await result(tester, 'a.opus', 3);
-    await stopping;
-    await run;
-    expect(transfers(), hasLength(1));
-    expect(runner.failureCount, 0);
-    expect(provider.audioDecodeAndStoreEnabled, isTrue);
-    expect(report.toString(), contains('1/3 结果：中断'));
-  });
+  for (final stopState in [3, '5']) {
+    transferTest('stop reply $stopState ends the interrupted transfer', (
+      tester,
+      provider,
+      runner,
+    ) async {
+      final run = runner.start(fileName: 'a.opus', repetitions: 3);
+      await list(tester);
+      final stopping = runner.interrupt();
+      await flush(tester);
+      expect(calls.where((call) => call.method == 'stopGetFile'), hasLength(1));
+      await result(tester, 'a.opus', stopState);
+      await flush(tester, const Duration(seconds: 5));
+      await stopping;
+      await run;
+      expect(calls.where((call) => call.method == 'close'), isEmpty);
+      expect(transfers(), hasLength(1));
+      expect(runner.failureCount, 0);
+      expect(provider.audioDecodeAndStoreEnabled, isTrue);
+      expect(report.toString(), contains('1/3 结果：中断'));
+    });
+  }
 
   transferTest('interrupt prevents a queued transfer from starting later', (
     tester,

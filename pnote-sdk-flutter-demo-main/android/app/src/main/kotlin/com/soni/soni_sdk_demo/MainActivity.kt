@@ -2,6 +2,8 @@ package com.soni.soni_sdk_demo
 
 import android.content.Intent
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.os.Build
 import android.util.Log
 import android.content.ClipData
@@ -15,12 +17,15 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodChannel
 import io.reactivex.plugins.RxJavaPlugins
+import org.json.JSONObject
 import java.io.File
 
 class MainActivity : FlutterFragmentActivity(), DeviceDataListener {
     private val channel = "com.soni.soni_sdk_demo/recordPen"
     private val eventChannelName = "com.soni.soni_sdk_demo/eventChannel";
     private var eventSink: EventChannel.EventSink? = null;
+    private val stereoFileAudioBatch = StereoFileAudioBatch()
+    private val mainHandler = Handler(Looper.getMainLooper())
     /** B 款 AES 会话 IV，后续 packet 共用；A 款不使用 */
     private var sessionIv: ByteArray? = null
 
@@ -187,6 +192,7 @@ class MainActivity : FlutterFragmentActivity(), DeviceDataListener {
                 }
 
                 "close" -> {
+                    synchronized(stereoFileAudioBatch) { stereoFileAudioBatch.clear() }
                     PNote.closeConnect()
                     result.success("close success")
                 }
@@ -206,6 +212,7 @@ class MainActivity : FlutterFragmentActivity(), DeviceDataListener {
                     val offset = arguments?.get("offset") as? Int ?: 0
                     // 🔹 打印接收到的值
                     Log.d("PNote_Debug", "startGetFile -> fileName: $fileName, offset: $offset")
+                    synchronized(stereoFileAudioBatch) { stereoFileAudioBatch.start(fileName) }
                     PNote.startGetFile(fileName,offset)
                     result.success(null)
                 }
@@ -213,6 +220,7 @@ class MainActivity : FlutterFragmentActivity(), DeviceDataListener {
                 "stopGetFile" -> {
                     val arguments = call.arguments as? Map<*, *>
                     val fileName = arguments?.get("fileName") as? String ?: ""
+                    synchronized(stereoFileAudioBatch) { stereoFileAudioBatch.requestStop(fileName) }
                     PNote.stopGetFile(fileName)
                     result.success(null)
                 }
@@ -255,16 +263,6 @@ class MainActivity : FlutterFragmentActivity(), DeviceDataListener {
                 "syncTime" -> {
                     PNote.syncTime()
                     result.success(null)
-                }
-
-                "setTimestamp" -> {
-                    val timestamp = call.argument<Number>("timestamp")?.toLong()
-                    if (timestamp == null || timestamp !in 0L..0xFFFFFFFFL) {
-                        result.error("INVALID_TIMESTAMP", "时间戳需为 32 位无符号 Unix 秒", null)
-                    } else {
-                        PNote.setTimestamp(timestamp)
-                        result.success(null)
-                    }
                 }
 
                 "startBtnBackRecord" -> {
@@ -318,6 +316,7 @@ class MainActivity : FlutterFragmentActivity(), DeviceDataListener {
                     val end = arguments?.get("end") as? Int ?: 0
                     // 🔹 打印接收到的值
                     Log.d("开始调用", "PNote.startGetFileByFromToEnd() -> fileName: $fileName, end: $end")
+                    synchronized(stereoFileAudioBatch) { stereoFileAudioBatch.start(fileName) }
                     PNote.startGetFileByFromToEnd(fileName,0,end)
                     result.success(null)
                 }
@@ -529,6 +528,7 @@ class MainActivity : FlutterFragmentActivity(), DeviceDataListener {
                 }
 
                 override fun onCancel(arguments: Any?) {
+                    synchronized(stereoFileAudioBatch) { stereoFileAudioBatch.clear() }
                     eventSink = null
                 }
             }
@@ -546,13 +546,30 @@ class MainActivity : FlutterFragmentActivity(), DeviceDataListener {
 
     override fun onDeviceDataEvent(p0: String?) {
         /// 设备数据回调
-        runOnUiThread {
+        val forward = Runnable {
             try {
                 eventSink?.success(p0)
             } catch (e: Exception) {
                 Log.e("MainActivity", "Error sending data to Flutter: ${e.message}")
             }
         }
+        val event = p0?.let { runCatching { JSONObject(it) }.getOrNull() }
+        if (event?.optInt("cmd") == 5) {
+            val fileData = event.optJSONObject("data")
+            val status = fileData?.optInt("record_file_state", -1) ?: -1
+            if (status in 0..3 || status == 5) {
+                val name = fileData?.optString("name")?.takeIf { it.isNotEmpty() }
+                synchronized(stereoFileAudioBatch) {
+                    val tail = stereoFileAudioBatch.finish(name, status, event.optInt("state") == 0)
+                    mainHandler.post {
+                        tail?.let(::sendStereoFileBatchToFlutter)
+                        forward.run()
+                    }
+                }
+                return
+            }
+        }
+        runOnUiThread(forward)
     }
 
     override fun onDeviceRecordData(p0: ByteArray?) {
@@ -616,6 +633,80 @@ class MainActivity : FlutterFragmentActivity(), DeviceDataListener {
                 )
             } catch (e: Exception) {
                 Log.e("MainActivity", "Error sending file data to Flutter: ${e.message}")
+            }
+        }
+    }
+
+    override fun onDeviceStereoAudioData(type: Int, sourceType: Int, data: ByteArray?) {
+        if (type == DeviceDataListener.AUDIO_RIGHT_VAD_RESULT) {
+            if (sourceType != DeviceDataListener.AUDIO_SOURCE_REALTIME) return
+            if (data == null || data.isEmpty()) return
+            val status = when (data[0]) {
+                DeviceDataListener.AUDIO_VAD_NO_SPEECH -> "无人声"
+                DeviceDataListener.AUDIO_VAD_SPEECH -> "有人声"
+                DeviceDataListener.AUDIO_VAD_UNAVAILABLE -> "检测不可用"
+                else -> return
+            }
+            sendStereoEventToFlutter(mapOf("sdkLog" to "[蓝牙调试][人声检测] 右声道 $status"), "人声检测")
+            return
+        }
+
+        if (type == DeviceDataListener.AUDIO_CHANNEL_ORIGINAL_STEREO &&
+            sourceType == DeviceDataListener.AUDIO_SOURCE_FILE) {
+            if (data == null) return
+            synchronized(stereoFileAudioBatch) {
+                stereoFileAudioBatch.add(data)?.let { batch ->
+                    mainHandler.post { sendStereoFileBatchToFlutter(batch) }
+                }
+            }
+            return
+        }
+
+        // SDK 主回调的类型编号与 Flutter 的 audioChannel 编号独立。
+        val audioChannel = when (type) {
+            DeviceDataListener.AUDIO_CHANNEL_ORIGINAL_STEREO -> 2
+            DeviceDataListener.AUDIO_VOICE_MIXED_MONO -> 4
+            else -> return
+        }
+        sendStereoAudioToFlutter(audioChannel, sourceType, data)
+    }
+
+    override fun onDeviceStereoChannelDebugData(type: Int, sourceType: Int, data: ByteArray?) {
+        if (type !in 0..1) return
+        sendStereoAudioToFlutter(type, sourceType, data)
+    }
+
+    private fun sendStereoAudioToFlutter(audioChannel: Int, sourceType: Int, data: ByteArray?) {
+        if (data == null || data.isEmpty()) return
+        val audioType = when (sourceType) {
+            DeviceDataListener.AUDIO_SOURCE_REALTIME -> "record"
+            DeviceDataListener.AUDIO_SOURCE_FILE -> "file"
+            else -> return
+        }
+        sendStereoEventToFlutter(
+            mapOf("audioType" to audioType, "audioChannel" to audioChannel, "audio" to data),
+            "双声道音频"
+        )
+    }
+
+    private fun sendStereoFileBatchToFlutter(batch: ByteArray) {
+        sendStereoEventToFlutter(
+            mapOf(
+                "audioType" to "file",
+                "audioChannel" to 2,
+                "audioPacketSize" to StereoFileAudioBatch.PACKET_BYTES,
+                "audio" to batch,
+            ),
+            "双声道音频"
+        )
+    }
+
+    private fun sendStereoEventToFlutter(event: Map<String, Any>, category: String) {
+        runOnUiThread {
+            try {
+                eventSink?.success(event)
+            } catch (e: Exception) {
+                Log.e("MainActivity", "[蓝牙调试][$category] 发送失败", e)
             }
         }
     }

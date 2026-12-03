@@ -1,0 +1,4 @@
+framework module SileroVAD {
+    umbrella header "SileroVAD.h"
+    export *
+}

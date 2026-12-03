@@ -5,6 +5,8 @@ import Darwin
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
     private var fileShareResult: FlutterResult?
+    private let stereoFileAudioBatch = StereoFileAudioBatch()
+    private let stereoFileAudioLock = NSLock()
 
     override func application(
         _ application: UIApplication,
@@ -86,6 +88,7 @@ import Darwin
                 PNode.shared().setWifiPassword(password)
                 result(nil)
             case "close"://断开链接
+                self.stereoFileAudioLock.withLock { self.stereoFileAudioBatch.clear() }
                 PNode.shared().closeConnect()
                 result(nil)
             case "startRecord"://开始录音
@@ -124,15 +127,6 @@ import Darwin
             case "syncTime"://同步时间
                 PNode.shared().syncTime()
                 result(nil)
-            case "setTimestamp":
-                guard let args = call.arguments as? [String: Any],
-                      let timestamp = args["timestamp"] as? Int64,
-                      timestamp >= 0, timestamp <= Int64(UInt32.max) else {
-                    result(FlutterError(code: "INVALID_TIMESTAMP", message: "时间戳需为 32 位无符号 Unix 秒", details: nil))
-                    return
-                }
-                PNode.shared().setTimestamp(UInt32(timestamp))
-                result(nil)
             case "getRecordFileList"://文件列表
                 PNode.shared().getRecordFileList();
                 result(nil)
@@ -146,7 +140,9 @@ import Darwin
                 result(nil)
             case "startGetFile"://传输文件
                 if let args = call.arguments as? [String: Any],let fileName = args["fileName"] as? String {
-                    PNode.shared().startGetFile(fileName,"0")
+                    let offset = args["offset"] as? Int ?? 0
+                    self.stereoFileAudioLock.withLock { self.stereoFileAudioBatch.start(fileName) }
+                    PNode.shared().startGetFile(fileName, String(offset))
                 } else {
                     print("文件名为空")
                 }
@@ -155,6 +151,7 @@ import Darwin
             case "stopGetFile"://停止传输
                 if let args = call.arguments as? [String: Any], let fileName = args["fileName"] as? String {
                     print("Received message from Flutter: \(fileName)")
+                    self.stereoFileAudioLock.withLock { self.stereoFileAudioBatch.requestStop(fileName) }
                     PNode.shared().stopGetFile(fileName)
                 } else {
                     print("文件名为空")
@@ -216,6 +213,7 @@ import Darwin
                    let end = args["end"] as? String {
                     print("startGetFileByFrom，fileName \(fileName) isNew \(end)")
                     
+                    self.stereoFileAudioLock.withLock { self.stereoFileAudioBatch.start(fileName) }
                     PNode.shared().startGetFileByFrom(toEnd: fileName, "0", end)
                 } else {
                     print("参数错误，fileName 或 end 缺失")
@@ -352,6 +350,15 @@ import Darwin
             case "sendBackHeartbeatData":
                 PNode.shared().sendBackHeartbeatData()
                 result(nil)
+            case "replyPhoneAttachment":
+                guard let args = call.arguments as? [String: Any],
+                      let code = args["code"] as? Int,
+                      (0...1).contains(code) else {
+                    result(FlutterError(code: "INVALID_ARGUMENT", message: "贴合模式回复仅支持 0 或 1", details: nil))
+                    return
+                }
+                PNode.shared().replyPhoneAttachment(Int32(code))
+                result(nil)
             case "getBKHDVersion":
                 PNode.shared().getBKHDVersion()
                 result(nil)
@@ -371,6 +378,12 @@ import Darwin
     }
     
     var eventSink: FlutterEventSink?
+
+    private func sendDeviceEvent(_ event: Any) {
+        DispatchQueue.main.async { [weak self] in
+            self?.eventSink?(event)
+        }
+    }
 
     private func shareFile(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
         guard fileShareResult == nil else {
@@ -421,34 +434,103 @@ import Darwin
 extension AppDelegate: WindBleDelegate {
     func deviceDataEvent(_ data: String) {
         print("设备数据回调:\(data)")
-        if let eventSink = eventSink {
-            eventSink(data)
+        if let event = try? JSONSerialization.jsonObject(with: Data(data.utf8)) as? [String: Any],
+           event["cmd"] as? String == "5",
+           let file = event["data"] as? [String: Any],
+           let statusText = file["record_file_state"] as? String,
+           let status = Int(statusText), (0...3).contains(status) || status == 5 {
+            let name = (file["name"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+            stereoFileAudioLock.withLock {
+                if let tail = stereoFileAudioBatch.finish(name: name, status: status, success: event["state"] as? String == "0") {
+                    sendStereoFileBatch(tail)
+                }
+                sendDeviceEvent(data)
+            }
+            return
         }
+        sendDeviceEvent(data)
     }
     
     func deviceRecord(_ recordData: Data) {
         print("设备实时录音数据 opus格式:\(recordData.count)")
-        if let eventSink = eventSink {
-            eventSink([
-                "audioType": "record",
-                "audio": [UInt8](recordData),
-            ])
-        }
+        sendDeviceEvent([
+            "audioType": "record",
+            "audio": FlutterStandardTypedData(bytes: recordData),
+        ])
     }
     
     func deviceFileData(_ fileData: Data) {
-//         print("设备文件数据 opus格式\(fileData.count)")
-        if let eventSink = eventSink {
-            eventSink([
-                "audioType": "file",
-                "audio": [UInt8](fileData),
-            ])
+        sendDeviceEvent([
+            "audioType": "file",
+            "audio": FlutterStandardTypedData(bytes: fileData),
+        ])
+    }
+
+    func deviceStereoAudioData(_ type: PNoteStereoAudioType, sourceType: PNoteAudioSource, data: Data) {
+        switch type {
+        case .mixedMono:
+            sendStereoAudio(channel: 4, source: sourceType, data: data)
+        case .originalStereo:
+            if sourceType == .file {
+                stereoFileAudioLock.withLock {
+                    if let batch = stereoFileAudioBatch.append(data) {
+                        sendStereoFileBatch(batch)
+                    }
+                }
+            } else {
+                sendStereoAudio(channel: 2, source: sourceType, data: data)
+            }
+        case .rightVADResult:
+            guard sourceType == .realtime, data.count == 1,
+                  let value = data.first, let vad = PNoteAudioVADResult(rawValue: value) else { return }
+            let status: String
+            switch vad {
+            case .noSpeech: status = "无人声"
+            case .speech: status = "有人声"
+            case .unavailable: status = "检测不可用"
+            @unknown default: return
+            }
+            sendDeviceEvent(["sdkLog": "[蓝牙调试][人声检测] 右声道 \(status)"])
+        @unknown default:
+            return
         }
+    }
+
+    func deviceStereoChannelDebugData(_ channel: PNoteAudioChannel, sourceType: PNoteAudioSource, data: Data) {
+        switch channel {
+        case .left: sendStereoAudio(channel: 0, source: sourceType, data: data)
+        case .right: sendStereoAudio(channel: 1, source: sourceType, data: data)
+        @unknown default: return
+        }
+    }
+
+    private func sendStereoFileBatch(_ data: Data) {
+        sendDeviceEvent([
+            "audioType": "file",
+            "audioChannel": 2,
+            "audioPacketSize": StereoFileAudioBatch.packetBytes,
+            "audio": FlutterStandardTypedData(bytes: data),
+        ])
+    }
+
+    private func sendStereoAudio(channel: Int, source: PNoteAudioSource, data: Data) {
+        guard !data.isEmpty else { return }
+        let audioType: String
+        switch source {
+        case .realtime: audioType = "record"
+        case .file: audioType = "file"
+        @unknown default: return
+        }
+        sendDeviceEvent([
+            "audioType": audioType,
+            "audioChannel": channel,
+            "audio": FlutterStandardTypedData(bytes: data),
+        ])
     }
     
     func logInfo(_ log: String!) {
-        if let eventSink = eventSink {
-            eventSink(["sdkLog":log])
+        if let log = log {
+            sendDeviceEvent(["sdkLog": log])
         }
     }
     
@@ -460,7 +542,60 @@ extension AppDelegate: FlutterStreamHandler {
     }
     
     func onCancel(withArguments arguments: Any?) -> FlutterError? {
+        stereoFileAudioLock.withLock { stereoFileAudioBatch.clear() }
         eventSink = nil
         return nil
+    }
+}
+
+final class StereoFileAudioBatch {
+    static let packetBytes = 80
+    private static let batchBytes = packetBytes * 10
+
+    private var data = Data()
+    private var fileName: String?
+    private var pendingStopName: String?
+    private var pendingStopIsCurrent = false
+
+    func start(_ name: String) {
+        fileName = name
+        data.removeAll(keepingCapacity: true)
+        pendingStopIsCurrent = false
+    }
+
+    func requestStop(_ name: String) {
+        pendingStopName = name
+        pendingStopIsCurrent = fileName == name
+    }
+
+    func append(_ packet: Data) -> Data? {
+        guard fileName != nil, packet.count == Self.packetBytes else { return nil }
+        data.append(packet)
+        guard data.count == Self.batchBytes else { return nil }
+        let batch = data
+        data.removeAll(keepingCapacity: true)
+        return batch
+    }
+
+    func finish(name: String?, status: Int, success: Bool) -> Data? {
+        if (status == 3 || status == 5), let pendingStopName, name == nil || name == pendingStopName {
+            let stopIsCurrent = pendingStopIsCurrent
+            self.pendingStopName = nil
+            pendingStopIsCurrent = false
+            guard stopIsCurrent else { return nil }
+        }
+        guard let fileName, name == nil || name == fileName, status != 5 || success else { return nil }
+
+        let tail = !data.isEmpty && (status == 0 || status == 3 || status == 5) ? data : nil
+        self.fileName = nil
+        data.removeAll(keepingCapacity: true)
+        return tail
+    }
+
+    func clear() {
+        fileName = nil
+        data.removeAll(keepingCapacity: true)
+        pendingStopName = nil
+        pendingStopIsCurrent = false
     }
 }
