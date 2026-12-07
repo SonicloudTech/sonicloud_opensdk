@@ -1,10 +1,17 @@
-# SoniCloud Recorder SDK
+<h1 align="center">声云 Ai Recorder</h1>
 
-**Languages:** English | [简体中文](README.zh-CN.md)
+<p align="center">
+  <a href="https://github.com/SonicloudTech/sonicloud_opensdk/forks"><img src="https://img.shields.io/github/forks/SonicloudTech/sonicloud_opensdk?color=8ae8ff&amp;labelColor=black&amp;style=flat-square" alt="Forks"></a>
+  <a href="https://github.com/SonicloudTech/sonicloud_opensdk/stargazers"><img src="https://img.shields.io/github/stars/SonicloudTech/sonicloud_opensdk?color=ffcb47&amp;labelColor=black&amp;style=flat-square" alt="Stars"></a>
+  <a href="https://github.com/SonicloudTech/sonicloud_opensdk/releases/latest"><img src="https://img.shields.io/github/release-date/SonicloudTech/sonicloud_opensdk?labelColor=black&amp;style=flat-square" alt="Release date"></a>
+  <a href="https://github.com/SonicloudTech/sonicloud_opensdk/releases/latest"><img src="https://img.shields.io/github/v/release/SonicloudTech/sonicloud_opensdk?color=369eff&amp;labelColor=black&amp;logo=github&amp;style=flat-square" alt="Release"></a>
+</p>
+
+<p align="center"><strong>Languages:</strong> English | <a href="README.zh-CN.md">简体中文</a></p>
 
 > A recorder card and a complete BLE integration reference.
 
-SoniCloud Recorder is an open-source reference project for hardware vendors, software developers, and system integrators. It combines recorder hardware with BLE protocol SDKs, cross-platform integration samples, and a desktop demo to help teams move from device connectivity to recording, transfer, transcription, and product integration.
+SoniCloud Ai Recorder is an open-source reference project for hardware vendors, software developers, and system integrators. It combines recorder hardware with BLE protocol SDKs, cross-platform integration samples, and a desktop demo to help teams move from device connectivity to recording, transfer, transcription, and product integration.
 
 <img src="img/录音卡片.png" alt="SoniCloud recorder card" width="480" style="max-width: 100%; height: auto;">
 

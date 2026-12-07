@@ -1,10 +1,17 @@
-# 声云录音卡 Recorder
+<h1 align="center">声云 Ai Recorder</h1>
 
-**语言 / Language:** 简体中文 | [English](README.md)
+<p align="center">
+  <a href="https://github.com/SonicloudTech/sonicloud_opensdk/forks"><img src="https://img.shields.io/github/forks/SonicloudTech/sonicloud_opensdk?color=8ae8ff&amp;labelColor=black&amp;style=flat-square" alt="Forks"></a>
+  <a href="https://github.com/SonicloudTech/sonicloud_opensdk/stargazers"><img src="https://img.shields.io/github/stars/SonicloudTech/sonicloud_opensdk?color=ffcb47&amp;labelColor=black&amp;style=flat-square" alt="Stars"></a>
+  <a href="https://github.com/SonicloudTech/sonicloud_opensdk/releases/latest"><img src="https://img.shields.io/github/release-date/SonicloudTech/sonicloud_opensdk?labelColor=black&amp;style=flat-square" alt="Release date"></a>
+  <a href="https://github.com/SonicloudTech/sonicloud_opensdk/releases/latest"><img src="https://img.shields.io/github/v/release/SonicloudTech/sonicloud_opensdk?color=369eff&amp;labelColor=black&amp;logo=github&amp;style=flat-square" alt="Release"></a>
+</p>
+
+<p align="center"><strong>语言 / Language:</strong> 简体中文 | <a href="README.md">English</a></p>
 
 > 一张录音卡片，一套完整的 BLE 接入方案。
 
-声云录音卡 Recorder 是面向硬件厂商、软件开发者和行业集成商的开源示例项目。我们以 **录音卡片硬件** 为核心产品，同时开放录音卡 BLE 通讯协议 SDK、跨平台接入示例和桌面端 Demo，帮助团队从“连接设备”快速走到“录音、传输、转写和业务落地”。
+声云 Ai Recorder 是面向硬件厂商、软件开发者和行业集成商的开源示例项目。我们以 **录音卡片硬件** 为核心产品，同时开放录音卡 BLE 通讯协议 SDK、跨平台接入示例和桌面端 Demo，帮助团队从“连接设备”快速走到“录音、传输、转写和业务落地”。
 
 <img src="img/录音卡片.png" alt="声云录音卡片" width="480" style="max-width: 100%; height: auto;">
 
