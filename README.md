@@ -40,6 +40,8 @@ The project demonstrates a layered approach to recorder hardware integration: st
 - An isolated offline Voice Engine based on sherpa-onnx, with SenseVoice ASR, Kokoro multilingual TTS, model manifests, SHA-256 verification, and Flutter/Android/iOS bridge entry points.
 - Standard commands and a `VendorAdapter` boundary for adding chipsets, device models, and industry applications without duplicating integration work.
 
+<br>
+
 ## Repository layout
 
 ```text
@@ -70,6 +72,8 @@ sonicloud_opensdk/
 ## Run the desktop demo in five minutes
 
 [Open the desktop demo quickstart](pnote-web-win%26Mac-demo/QUICKSTART.md)
+
+<br>
 
 ## Mobile integration
 
@@ -126,6 +130,8 @@ See the [protocol document](pnote-web-win%26Mac-demo/docs/%E5%8D%8F%E8%AE%AE.md)
 
 The project is suitable for meeting recording and note-taking, interviews, classroom training, content creation, inspection records, companion apps for smart hardware, corporate gift and promotional recorders, and other products that need to integrate multiple recorder chipsets into one application.
 
+<br>
+
 ## Hardware adaptation and support
 
 Hardware integration typically follows this sequence: confirm capabilities → implement `VendorAdapter` → integrate the SDK → validate on real hardware. The hardware team should provide chipset capabilities, BLE services and characteristics, private commands, firmware versions, protocol material, and test scenarios. The adapter maps those differences to the standard interface; the application team then uses Android, iOS, HarmonyOS, or Flutter APIs to build the product workflow.
@@ -146,9 +152,18 @@ The example code is released under the [MIT License](LICENSE). AAR files, static
 
 Interfaces, command numbers, and behavior are defined by the current SDK, firmware, protocol version, and real-device validation results. The SDK does not replace application-side Opus decoding, file storage, permission handling, or security controls. Do not use private protocols with hardware or products without authorization.
 
-## Related repository
+<br>
 
-- **[SoniCloud Smart Mouse SDK (`mouse-sdk`)](https://github.com/SonicloudTech/mouse-sdk)** ([Gitee mirror](https://gitee.com/SonicloudTech/mouse-sdk)): a cross-platform and cross-architecture smart-mouse SDK for Windows, macOS, and Linux, including UOS, Kylin, and Fangde on x86_64 and ARM64. It provides USB and BLE channels, button/event/audio support, a pure C ABI, and bilingual documentation and samples. The former `uMouse/` directory has moved to that repository.
+## Related repositories
+
+| Repository | Description |
+| --- | --- |
+| [mouse-sdk](https://github.com/SonicloudTech/mouse-sdk) | Cross-platform smart mouse SDK with a C ABI for button events and audio over USB HID and BLE. |
+| [mouse-mcp](https://github.com/SonicloudTech/mouse-mcp) | MCP server for compatible uMouse devices on Windows x64, with USB HID control and voice dictation. |
+| [dsh-sonicloud-device](https://github.com/SonicloudTech/dsh-sonicloud-device) | Smart mouse plugin for voice typing, translation, search, and AI conversations in DeepSeek Harness. |
+| [sonicloud-open-hardware](https://github.com/SonicloudTech/sonicloud-open-hardware) | Firmware and hardware design files for the K001 programmable keypad and the M2 and X5 voice mice. |
+
+For the migration of the former `uMouse/` directory, see [uMouse/README.md](uMouse/README.md).
 
 ## Feedback and issues
 

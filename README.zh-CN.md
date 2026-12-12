@@ -40,6 +40,8 @@
 - 提供独立的 sherpa-onnx 离线 Voice Engine，包含 SenseVoice ASR、Kokoro 中英文 TTS、模型清单、SHA-256 校验，以及 Flutter/Android/iOS 移动端桥接入口
 - 以标准命令和 VendorAdapter 适配新芯片、新型号及行业 App，减少硬件和应用的重复联调
 
+<br>
+
 ## 目录导航
 
 ```text
@@ -69,6 +71,8 @@ recorder/
 ## 五分钟运行桌面 Demo
 
 [查看桌面 Demo 快速启动指南](pnote-web-win%26Mac-demo/QUICKSTART.zh-CN.md)
+
+<br>
 
 ## 移动端接入
 
@@ -125,6 +129,8 @@ flutter run
 
 适用于会议记录、采访采集、课堂培训、内容创作、巡检记录、智能硬件配套 App、企业礼赠录音设备，以及需要将杰理、蓝讯、炬芯、BK 等方案快速接入同一 App 的软硬件联合项目。硬件方案商可复用标准适配契约，应用团队可复用跨平台业务模型，双方共同扩展录音硬件产品生态。
 
+<br>
+
 ## 硬件适配与技术支持
 
 硬件接入可按“能力确认 → VendorAdapter 适配 → SDK 集成 → 真机联调”的流程推进。硬件方案侧提供芯片能力、BLE 服务/特征和私有命令信息，适配层负责将差异映射到标准接口；App 团队再使用 Android、iOS、HarmonyOS 或 Flutter 接口完成业务集成。接入前请准备目标设备、固件版本、协议资料和测试场景，以便确认功能范围并安排联调。
@@ -145,10 +151,18 @@ flutter run
 
 具体字段、接口行为和兼容性以仓库中的协议文档、SDK 版本及真实设备联调结果为准。
 
-## 相关仓库 · Related Repositories
+<br>
 
-- **[声云智能鼠标 SDK（mouse-sdk）](https://github.com/SonicloudTech/mouse-sdk)**（[Gitee 镜像](https://gitee.com/SonicloudTech/mouse-sdk)）：跨系统跨架构（Windows / macOS / Linux 含 UOS / 麒麟 / 方德 × x86_64 / ARM64）的智能鼠标接入 SDK——USB / BLE 双通道，按键 / 事件 / 音频，纯 C ABI，中英双语文档与示例。原 `uMouse/` 目录已迁移至该仓库，详见 [uMouse/README.md](uMouse/README.md)。
-  *The SoniCloud Smart Mouse SDK — cross-platform & cross-architecture (Windows / macOS / Linux on x86_64 / ARM64), USB/BLE dual-channel, pure C ABI, bilingual docs and samples. The former `uMouse/` directory has moved there.*
+## 相关仓库
+
+| 仓库 | 说明 |
+| --- | --- |
+| [mouse-sdk](https://github.com/SonicloudTech/mouse-sdk) | 跨平台智能鼠标 SDK，通过 C ABI 提供 USB HID 和 BLE 接入，支持按键事件与音频。 |
+| [mouse-mcp](https://github.com/SonicloudTech/mouse-mcp) | 面向兼容 uMouse 设备的 Windows x64 MCP 服务，提供 USB HID 控制和语音听写。 |
+| [dsh-sonicloud-device](https://github.com/SonicloudTech/dsh-sonicloud-device) | DeepSeek Harness 智能鼠标插件，支持语音打字、翻译、搜索和 AI 对话。 |
+| [sonicloud-open-hardware](https://github.com/SonicloudTech/sonicloud-open-hardware) | K001 可编程键盘及 M2、X5 语音鼠标的固件和硬件设计资料。 |
+
+原 `uMouse/` 目录的迁移说明见 [uMouse/README.md](uMouse/README.md)。
 
 ## 反馈与问题
 
