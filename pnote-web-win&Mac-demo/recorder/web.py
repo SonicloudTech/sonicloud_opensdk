@@ -20,6 +20,7 @@ from typing import List, Optional
 
 from . import asr
 from . import protocol as P
+from .ble import BleTransport, W20_PRODUCT_TYPE, decode_w20_mac, matches_recorder
 from .cli import (GAIN_NAMES, RESULT_NAMES, RT_STATE_NAMES, STATE_NAMES,
                   fmt_duration, fmt_file_time, fmt_size)
 from .device import Recorder, RecorderError
@@ -32,6 +33,10 @@ WEB_DIR = Path(__file__).resolve().parents[1] / "web"
 
 _INSTALL_HINT = ("未安装 fastapi/uvicorn，Web 界面不可用；请先执行 "
                  "pip install -r requirements-web.txt")
+
+
+def _format_sn(raw: bytes) -> str:
+    return raw.split(b"\x00", 1)[0].decode("ascii", errors="replace") or "-"
 
 
 def create_app(output_dir: Path):
@@ -189,10 +194,21 @@ def create_app(output_dir: Path):
         body = await read_json(req)
         timeout = float(body.get("timeout") or 6.0)
         compat = bool(body.get("compat"))
-        S["devices"] = await recorder.scan(timeout, compat=compat)
-        return [{"index": i, "name": d.name or "(无名称)",
-                 "address": d.address}
-                for i, d in enumerate(S["devices"])]
+        devices = []
+        results = []
+        for device, adv in await BleTransport.scan_advertisements(timeout):
+            mac = decode_w20_mac(adv)
+            if mac is None and not matches_recorder(device, adv, compat):
+                continue
+            result = {"index": len(devices), "name": device.name or "(无名称)",
+                      "address": device.address}
+            if mac is not None:
+                result.update(name=device.name or adv.local_name or "W20",
+                              product_type=W20_PRODUCT_TYPE, advertised_mac=mac)
+            devices.append(device)
+            results.append(result)
+        S["devices"] = devices
+        return results
 
     @app.post("/api/connect")
     async def api_connect(req: Request):
@@ -231,13 +247,14 @@ def create_app(output_dir: Path):
         battery = await recorder.get_battery()
         remain, total = await recorder.get_capacity()
         version = await recorder.get_version()
-        auth = await recorder.get_auth_code()
+        sn = await recorder.get_auth_code()
         return {"battery": "充电中" if battery == P.BATTERY_CHARGING
                 else f"{battery}%",
                 "capacity": f"剩余 {fmt_size(remain * 1024)} / "
                             f"共 {fmt_size(total * 1024)}",
                 "version": version,
-                "auth": auth.hex(" ") or "-"}
+                "sn": _format_sn(sn),
+                "auth": sn.hex(" ") or "-"}
 
     @app.post("/api/synctime")
     async def api_synctime():
@@ -261,7 +278,7 @@ def create_app(output_dir: Path):
                  lambda v: f"剩余 {fmt_size(v[0] * 1024)} / "
                            f"共 {fmt_size(v[1] * 1024)}"),
                 ("固件", recorder.get_version, str),
-                ("授权码", recorder.get_auth_code, lambda v: v.hex(" ")),
+                ("SN", recorder.get_auth_code, _format_sn),
                 ("录音状态", recorder.record_state,
                  lambda v: STATE_NAMES.get(v, str(v))),
                 ("录音时间", recorder.record_time,

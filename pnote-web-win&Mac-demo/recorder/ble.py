@@ -17,6 +17,7 @@ from typing import Callable, List, Optional
 
 from bleak import BleakClient, BleakScanner
 from bleak.backends.device import BLEDevice
+from bleak.backends.scanner import AdvertisementData
 
 logger = logging.getLogger(__name__)
 
@@ -35,6 +36,30 @@ DEFAULT_CHUNK = 20  # 未协商 MTU 时的保守单包载荷
 
 # 已知设备型号关键字（厂家测试页确认型号为 QS668，CB08 为早期叫法）
 DEVICE_NAME_KEYWORDS = ("cb08", "qs668")
+W20_PRODUCT_TYPE = 0x01
+
+
+def matches_recorder(device: BLEDevice, adv: AdvertisementData,
+                     compat: bool) -> bool:
+    name = device.name or adv.local_name or ""
+    uuids = [u.lower() for u in (adv.service_uuids or [])]
+    return (SERVICE_UUID in uuids
+            or any(k in name.lower() for k in DEVICE_NAME_KEYWORDS)
+            or (compat and bool(name)))
+
+
+def decode_w20_mac(adv: AdvertisementData) -> Optional[str]:
+    """解码 W20 的 0xFF 广播字段，返回其中的 MAC。"""
+    for company_id, payload in adv.manufacturer_data.items():
+        # Bleak 将 0xFF 字段的前两个字节拆为小端 Company ID。
+        # W20 用这两个位置存放异或后的类型和 MAC 首字节。
+        if len(payload) != 5:
+            continue
+        raw = company_id.to_bytes(2, "little") + payload
+        decoded = bytes(byte ^ 0x35 for byte in raw)
+        if decoded[0] == W20_PRODUCT_TYPE:
+            return decoded[1:].hex(":").upper()
+    return None
 
 
 class BleTransport:
@@ -53,6 +78,13 @@ class BleTransport:
     # ------------------------------------------------------------ 扫描
 
     @staticmethod
+    async def scan_advertisements(
+        timeout: float,
+    ) -> List[tuple[BLEDevice, AdvertisementData]]:
+        devices = await BleakScanner.discover(timeout=timeout, return_adv=True)
+        return list(devices.values())
+
+    @staticmethod
     async def scan(timeout: float = 6.0,
                    compat: bool = False) -> List[BLEDevice]:
         """扫描广播含 AE20 服务或名称匹配 QS668/CB08 的设备。
@@ -60,18 +92,9 @@ class BleTransport:
         compat=True 时返回全部有名设备（兼容广播不携带服务 UUID
         的固件，由用户自行选择，对应厂家测试页的“兼容扫描”）。
         """
-        found: List[BLEDevice] = []
-        devices = await BleakScanner.discover(
-            timeout=timeout, return_adv=True)
-        for device, adv in devices.values():
-            name = (device.name or adv.local_name or "")
-            uuids = [u.lower() for u in (adv.service_uuids or [])]
-            if SERVICE_UUID in uuids or \
-                    any(k in name.lower() for k in DEVICE_NAME_KEYWORDS):
-                found.append(device)
-            elif compat and name:
-                found.append(device)
-        return found
+        advertisements = await BleTransport.scan_advertisements(timeout)
+        return [device for device, adv in advertisements
+                if matches_recorder(device, adv, compat)]
 
     # ------------------------------------------------------------ 连接
 

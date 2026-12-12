@@ -13,7 +13,7 @@
 
 SoniCloud Ai Recorder is an open-source reference project for hardware vendors, software developers, and system integrators. It combines recorder hardware with BLE protocol SDKs, cross-platform integration samples, and a desktop demo to help teams move from device connectivity to recording, transfer, transcription, and product integration.
 
-<img src="img/录音卡片.png" alt="SoniCloud recorder card" width="480" style="max-width: 100%; height: auto;">
+<img src="DOC/img/录音卡片.png" alt="SoniCloud recorder card" width="480" style="max-width: 100%; height: auto;">
 
 ## Project overview
 
@@ -21,12 +21,12 @@ The project demonstrates a layered approach to recorder hardware integration: st
 
 ## What is included
 
-| Resource | Audience | Contents |
-| --- | --- | --- |
-| Mobile SDKs | Android, iOS, HarmonyOS, and Flutter developers | Platform wrappers, BLE discovery and connection, recording control, real-time audio, file transfer, Wi-Fi, OTA, device information, and event callbacks |
-| Windows/macOS demo | Desktop application and tool developers | Python BLE protocol implementation, command-line REPL, Web console, and recorder controls |
-| Protocol and test material | Teams that need hardware-level customization | BLE GATT, frame format, CRC, file downloads, recording events, and compatibility rules |
-| Integration guides | Hardware vendors, app teams, and technical reviewers | Multiplatform SDK integration and the standard BLE command architecture |
+| Resource                   | Audience                                             | Contents                                                                                                                                                |
+| -------------------------- | ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Mobile SDKs                | Android, iOS, HarmonyOS, and Flutter developers      | Platform wrappers, BLE discovery and connection, recording control, real-time audio, file transfer, Wi-Fi, OTA, device information, and event callbacks |
+| Windows/macOS demo         | Desktop application and tool developers              | Python BLE protocol implementation, command-line REPL, Web console, and recorder controls                                                               |
+| Protocol and test material | Teams that need hardware-level customization         | BLE GATT, frame format, CRC, file downloads, recording events, and compatibility rules                                                                  |
+| Integration guides         | Hardware vendors, app teams, and technical reviewers | Multiplatform SDK integration and the standard BLE command architecture                                                                                 |
 
 ## Capabilities
 
@@ -56,60 +56,24 @@ sonicloud_opensdk/
 │   ├── tests/                          # Protocol and device-simulation tests
 │   └── docs/协议.md                    # CB08 communication protocol V1.0
 ├── Speech-to-text—text-to-speech/      # Isolated offline ASR/TTS and mobile bridges
-├── img/                                # Project images
-│   ├── 录音卡片.png                     # Product image
-│   ├── 硬件参数.png                     # Hardware specifications
-│   └── 微信.png                         # Contact QR code
-├── SDK 集成引导.docx                   # SDK integration guide
+├── DOC/                                # Product documentation and images
+│   ├── img/
+│   │   ├── 录音卡片.png                 # Product image
+│   │   ├── 硬件参数.png                 # Hardware specifications
+│   │   └── 微信.png                     # Contact QR code
+│   └── 声云录音产品参数表.xlsx             # Recorder product specifications
+├── SDK/SDK 集成引导.docx               # SDK integration guide
 ├── demo.mp4                            # Demonstration video
 └── LICENSE                             # MIT License
 ```
 
 ## Run the desktop demo in five minutes
 
-Requirements: Python 3.10 or later, a working BLE adapter, and a recorder card that is ready to connect.
-
-```bash
-cd pnote-web-win&Mac-demo
-python -m venv .venv
-source .venv/bin/activate                 # Windows PowerShell: .venv\\Scripts\\Activate.ps1
-pip install -r requirements.txt
-python main.py --web
-```
-
-Open `http://127.0.0.1:8000` in a browser. The web console supports Chinese and English; use the selector in the top-right corner to switch languages. You can also verify the command-line REPL:
-
-```text
-record> scan
-record> connect 0
-record> smoke
-record> list
-record> download 0
-record> transcribe 0
-```
-
-See the [desktop demo README](pnote-web-win%26Mac-demo/README.md) for the complete command list. Offline voice is isolated in [Speech-to-text—text-to-speech](Speech-to-text%E2%80%94text-to-speech/README.md); the Web page remains optional:
-
-```bash
-cd "../Speech-to-text—text-to-speech"
-pip install -r requirements-python.txt
-python scripts/fetch_voice_models.py --all
-cd "../pnote-web-win&Mac-demo"
-pip install -r requirements-web.txt
-python -m unittest discover tests -v
-```
-
-Model archives are pinned in `Speech-to-text—text-to-speech/models/manifest.json`, downloaded from official sherpa-onnx releases, and verified with SHA-256 before extraction. Model weights are intentionally kept out of normal Git history. The existing SDK remains unchanged.
-
-### Windows/macOS Web demo
-
-The desktop demo provides both a command-line REPL and a browser-based Web console for device discovery, connection checks, recording control, file downloads, WAV playback, and real-time streaming. Offline ASR/TTS is maintained separately under `Speech-to-text—text-to-speech` so the existing SDK remains unchanged.
-
-![SoniCloud recorder BLE console](pnote-web-win%26Mac-demo/%E5%BD%95%E9%9F%B3%E5%8D%A1%20ble%20%E6%8E%A7%E5%88%B6%E5%8F%B0.png)
+[Open the desktop demo quickstart](pnote-web-win%26Mac-demo/QUICKSTART.md)
 
 ## Mobile integration
 
-Before integrating, read the [SDK integration guide](SDK%20%E9%9B%86%E6%88%90%E5%BC%95%E5%AF%BC.docx) for permissions, dependencies, initialization, callbacks, audio processing, resumable file transfer, and OTA acceptance testing. For the cross-vendor standardization model, see the protocol notes and documents included in this repository.
+Before integrating, read the [SDK integration guide](SDK/SDK%20%E9%9B%86%E6%88%90%E5%BC%95%E5%AF%BC.docx) for permissions, dependencies, initialization, callbacks, audio processing, resumable file transfer, and OTA acceptance testing. For the cross-vendor standardization model, see the protocol notes and documents included in this repository.
 
 ### Flutter
 
@@ -133,26 +97,6 @@ flutter run
 ```
 
 Use a physical device to verify Bluetooth, recording, Wi-Fi, and OTA. The main integration entry point is `lib/provider_record_pen.dart`; see the [Flutter demo README](pnote-sdk-flutter-demo-main/README.md).
-
-### Android
-
-Copy the [Android AAR](pnote-android-sdk/pnote_20260827161403.aar) to your app's `app/libs` or `src/main/libs` directory. Add the `fileTree` dependency and the SDK's RxJava, Retrofit, EventBus, and other required dependencies, then call:
-
-```java
-PNote.init(context, deviceDataListener);
-PNote.startSearch();
-PNote.connectDevice(name, address);
-```
-
-Callbacks include JSON device events, real-time Opus data, and file Opus data. See the [Android SDK guide](pnote-sdk-flutter-demo-main/android%20SDK%E5%BC%80%E5%8F%91%E6%96%87%E6%A1%A3%28%E6%9C%80%E6%96%B0%E7%89%88%E6%9C%AC%29-2026.04.23.md) for the complete API.
-
-### iOS
-
-Add [libPNote.a](pnote-ios-sdk/libPNote.a) and [PNode.h](pnote-ios-sdk/PNode.h) to Xcode, implement `WindBleDelegate`, and call APIs such as `startSearch` and `connectDeviceAndAddress`. See the [iOS SDK guide](pnote-sdk-flutter-demo-main/iOS%20SDK%E5%BC%80%E5%8F%91%E6%96%87%E6%A1%A3%28%E6%9C%80%E6%96%B0%E7%89%88%E6%9C%AC%29-2026.04.23.md) for the complete API and OTA workflow.
-
-### HarmonyOS
-
-The HarmonyOS SDK is distributed as [har_recordersdk.har](pnote-harmony-sdk/har_recordersdk.har) and currently targets HarmonyOS API 12 or later. Import the HAR package, request Bluetooth permissions, and connect with the `deviceId` returned by the scan callback. This `deviceId` may be a system-generated privacy identifier; the `address` field is for display only. Business results are returned asynchronously through `DEVICE_DATA` events.
 
 ## Protocol implementation notes
 
@@ -188,7 +132,9 @@ Hardware integration typically follows this sequence: confirm capabilities → i
 
 For hardware specifications, sample devices, the HarmonyOS SDK, complete protocol material, or technical support, contact [SoniCloud](https://www.sinicloud.com/). Include the target platform, expected volume, device model, firmware version, and intended use case.
 
-<img src="img/微信.png" alt="SoniCloud contact QR code" width="200" style="max-width: 100%; height: auto;">
+[SoniCloud Recorder Product Specifications (Excel)](DOC/声云录音产品参数表.xlsx)
+
+<img src="DOC/img/微信.png" alt="SoniCloud contact QR code" width="200" style="max-width: 100%; height: auto;">
 
 <br>
 

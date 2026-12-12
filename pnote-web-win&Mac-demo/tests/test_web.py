@@ -9,6 +9,10 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import create_autospec, patch
+
+from bleak.backends.scanner import AdvertisementData
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -86,10 +90,89 @@ class TestWebApi(unittest.TestCase):
         self.assertFalse(data["connected"])
         self.assertEqual(data["files"], [])
 
+    def test_scan_decodes_w20_broadcast_and_connects_by_scan_index(self):
+        device = SimpleNamespace(address="CB18A537-00B7-4585-B613-DC01F46B7890",
+                                 name=None)
+        # 文档的完整 0xFF 字段是 08 FF 34 27 01 63 4D AF 89。
+        adv = AdvertisementData("W20", {0x2734: bytes.fromhex("01 63 4D AF 89")},
+                                {}, [], None, -45, ())
+        with patch("recorder.ble.BleakScanner.discover",
+                   return_value={device.address: (device, adv)}):
+            r = self.client.post("/api/scan", json={})
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.json(), [{
+            "index": 0, "name": "W20", "address": device.address,
+            "product_type": 0x01, "advertised_mac": "12:34:56:78:9A:BC",
+        }])
+
+        with patch("recorder.device.Recorder.connect") as connect, \
+                patch("recorder.device.Recorder.sync_time"):
+            r = self.client.post("/api/connect", json={"target": 0})
+        self.assertEqual(r.status_code, 200)
+        connect.assert_awaited_once_with(device)
+
+    def test_scan_displays_system_address_for_type_03(self):
+        device = SimpleNamespace(address="system-address", name="CB08")
+        adv = AdvertisementData(None, {0xFD36: bytes.fromhex("72 01 63 4D AF")},
+                                {}, [], None, -45, ())
+        with patch("recorder.ble.BleakScanner.discover",
+                   return_value={device.address: (device, adv)}):
+            r = self.client.post("/api/scan", json={})
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.json(), [{
+            "index": 0, "name": "CB08", "address": device.address,
+        }])
+
+    def test_scan_preserves_legacy_display_and_filters_unknown_type(self):
+        legacy = SimpleNamespace(address="legacy-address", name="CB08")
+        other = SimpleNamespace(address="other-address", name="Other")
+        discovered = {
+            legacy.address: (legacy, AdvertisementData(
+                None, {0x2734: b"\x01"}, {}, [], None, -45, ())),
+            other.address: (other, AdvertisementData(
+                None, {0x2737: bytes.fromhex("01 63 4D AF 89")}, {}, [], None, -45, ())),
+        }
+        legacy_result = {"index": 0, "name": "CB08", "address": legacy.address}
+        other_result = {"index": 1, "name": "Other", "address": other.address}
+        with patch("recorder.ble.BleakScanner.discover", return_value=discovered):
+            r = self.client.post("/api/scan", json={})
+            compat = self.client.post("/api/scan", json={"compat": True})
+        self.assertEqual(r.json(), [legacy_result])
+        self.assertEqual(compat.json(), [legacy_result, other_result])
+
     def test_command_requires_connection(self):
         r = self.client.get("/api/info")
         self.assertEqual(r.status_code, 400)
         self.assertIn("尚未连接", r.json()["error"])
+
+    def test_info_and_smoke_display_sn_as_text(self):
+        from recorder import web
+
+        recorder = create_autospec(web.Recorder, instance=True)
+        recorder.output_dir = Path(self._tmp.name)
+        recorder.is_connected = True
+        recorder.get_battery.return_value = 62
+        recorder.get_capacity.return_value = (1000, 2000)
+        recorder.get_version.return_value = "V1.0.0"
+        recorder.get_auth_code.return_value = b"sD1A1C4000000\x00\x00"
+        recorder.record_state.return_value = 2
+        recorder.record_time.return_value = (0, 0)
+        recorder.record_filename.return_value = ""
+        recorder.get_gain.return_value = 1
+        recorder.get_file_list.return_value = []
+        with patch.object(web, "Recorder", return_value=recorder):
+            client = TestClient(web.create_app(Path(self._tmp.name)))
+
+        info = client.get("/api/info")
+        self.assertEqual(info.status_code, 200)
+        self.assertEqual(info.json().get("sn"), "sD1A1C4000000")
+        self.assertEqual(info.json()["auth"],
+                         recorder.get_auth_code.return_value.hex(" "))
+
+        smoke = client.post("/api/smoke")
+        self.assertEqual(smoke.status_code, 200)
+        self.assertIn({"label": "SN", "value": "sD1A1C4000000", "ok": True},
+                      smoke.json())
 
     def test_transcribe_rejects_missing_local_file(self):
         r = self.client.post("/api/transcribe",

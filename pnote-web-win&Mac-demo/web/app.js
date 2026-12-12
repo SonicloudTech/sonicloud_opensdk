@@ -124,7 +124,11 @@
     }
     devices.forEach((d) => {
       const btn = document.createElement("button");
-      btn.textContent = `${d.name}  ${d.address}`;
+      const address = d.advertised_mac || d.address;
+      const productType = d.product_type == null
+        ? ""
+        : `  (0x${d.product_type.toString(16).toUpperCase().padStart(2, "0")})`;
+      btn.textContent = `${d.name}  ${address}${productType}`;
       btn.onclick = () => run(btn, async () => {
         log("INFO", t("connecting"));
         const r = await api("/api/connect", { target: d.index });
@@ -144,7 +148,7 @@
 
   $("infoBtn").onclick = () => run($("infoBtn"), async () => {
     const r = await api("/api/info");
-    renderKv([["电量", r.battery], ["容量", r.capacity], ["固件", r.version], ["授权码", r.auth]]);
+    renderKv([["电量", r.battery], ["容量", r.capacity], ["固件", r.version], ["SN", r.sn]]);
   });
 
   $("smokeBtn").onclick = () => run($("smokeBtn"), async () => {
