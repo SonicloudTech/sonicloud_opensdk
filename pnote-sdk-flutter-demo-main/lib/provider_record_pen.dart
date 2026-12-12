@@ -31,7 +31,7 @@ class AudioDataType {
   static const file = 'file';
 }
 
-enum AudioChannel { left, right, stereo, processedMono }
+enum AudioChannel { left, right, stereo, processedMono, fileLeft }
 
 class RecordFileInfo {
   final String name;
@@ -141,6 +141,7 @@ class RecordPenProvider extends ChangeNotifier with WidgetsBindingObserver {
   static const _otaVerificationTimeout = Duration(seconds: 20);
   static const otaTransferErrorKey = 'otaTransferError';
   static const fileTransferSizeKey = 'fileTransferSizeCheck';
+  static const fileTransferChannelKey = 'fileTransferChannel';
   bool _otaRequestPending = false;
   Completer<Never>? _otaRequestCancellation;
   Timer? _otaTransferTimer;
@@ -166,6 +167,7 @@ class RecordPenProvider extends ChangeNotifier with WidgetsBindingObserver {
     AudioDataType.file: _AudioRateStats(),
   };
   int _transferPacketNumber = 0;
+  String? _lastFileTransferChannel;
   String? _sizeCheckFile;
   int? _sizeCheckExpectedBytes;
   int _transferStartOffset = 0;
@@ -392,6 +394,7 @@ class RecordPenProvider extends ChangeNotifier with WidgetsBindingObserver {
       //   '[蓝牙调试][文件传输] 接收包编号: $_transferPacketNumber, 数据包长度: ${data.length} 字节',
       // );
       _transferPacketNumber++;
+      if (data.isNotEmpty) _reportFileTransferChannel('单声道文件传输');
     }
     final updated = _audioRateStats
         .putIfAbsent(audioType, _AudioRateStats.new)
@@ -431,6 +434,47 @@ class RecordPenProvider extends ChangeNotifier with WidgetsBindingObserver {
             : packet,
       });
     }
+  }
+
+  void _emitLeftOpusPackets(String audioType, List<dynamic> data) {
+    final packets = data.whereType<Uint8List>().where(
+      (packet) => packet.isNotEmpty,
+    );
+    var bytes = 0;
+    final stats = _audioRateStats[audioType]!;
+    if (audioType == AudioDataType.file) {
+      const sourcePacketBytes = 80;
+      bytes = packets.length * sourcePacketBytes;
+      if (bytes > 0) {
+        _reportFileTransferChannel('双声道左声道传输');
+        if (stats._totalBytes == 0) {
+          // SDK 从偏移后的首个完整双声道源包开始回调。
+          bytes +=
+              (sourcePacketBytes - _transferStartOffset % sourcePacketBytes) %
+              sourcePacketBytes;
+        }
+      }
+    } else {
+      for (final packet in packets) {
+        bytes += packet.length;
+      }
+    }
+    if (stats.record(bytes)) notifyListeners();
+    if (!_audioDecodeAndStoreEnabled) return;
+    for (final packet in packets) {
+      streamController.add({'audioType': audioType, 'rawAudio': packet});
+      streamController.add({
+        'audioType': audioType,
+        if (audioType == AudioDataType.file) 'audioChannel': AudioChannel.fileLeft,
+        'audio': packet,
+      });
+    }
+  }
+
+  void _reportFileTransferChannel(String channel) {
+    if (_lastFileTransferChannel == channel) return;
+    _lastFileTransferChannel = channel;
+    streamController.add({fileTransferChannelKey: channel});
   }
 
   void resetAudioRate(String audioType) {
@@ -490,6 +534,13 @@ class RecordPenProvider extends ChangeNotifier with WidgetsBindingObserver {
         final audioData = event['audio'];
         if (audioType == AudioDataType.file && hasFileTransferResumePoint) {
           // 停止确认后的尾包会在续传时从记录的偏移重新接收。
+          return;
+        }
+        final audioPackets = event['audioPackets'];
+        if ((audioType == AudioDataType.record ||
+                audioType == AudioDataType.file) &&
+            audioPackets is List) {
+          _emitLeftOpusPackets(audioType!, audioPackets);
           return;
         }
         if (event.containsKey('audioChannel')) {

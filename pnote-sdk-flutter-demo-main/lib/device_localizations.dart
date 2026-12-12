@@ -28,9 +28,12 @@ class DeviceLocalizations {
   String deviceModelName(int? type, String fallback) {
     if (!isEnglish) return fallback;
     return switch (type) {
-      48 || 49 => 'JL01 (new 7911)',
+      48 => 'JL01 (new 7911, standard version)',
+      49 => 'Jiangsu Mobile (new 7911)',
+      50 => 'Sichuan Mobile (new 7012)',
       64 || 65 => 'JL02 (Aigo 7012)',
       66 => 'JL02 (AOC 7012)',
+      217 => 'L09 Direct Wi-Fi',
       _ => fallback,
     };
   }
@@ -148,8 +151,6 @@ class DeviceLocalizations {
   String get stopPlayback => _text('⏹ 停止播放', '⏹ Stop play');
   String get playLeftChannel => _text('▶ 播放左声道', '▶ Left channel');
   String get playRightChannel => _text('▶ 播放右声道', '▶ Right channel');
-  String get playStereoAudio => _text('▶ 播放双声道', '▶ Stereo');
-  String get playProcessedMonoAudio => _text('▶ 播放处理后单声道', '▶ Processed mono');
   String get returnStart => _text('返回开始', 'Return start');
   String get returnPause => _text('返回暂停', 'Return pause');
   String get returnResume => _text('返回继续', 'Return resume');

@@ -95,8 +95,12 @@ FLUTTER_ARGS=(
   build "$TARGET"
   --flavor "$FLAVOR"
   --dart-define=DEVICE_AES256GCM="$AES_DEFINE"
-  --split-per-abi
+  --target-platform=android-arm64
 )
+
+if [[ "$TARGET" == "apk" ]]; then
+  FLUTTER_ARGS+=(--split-per-abi)
+fi
 
 if [[ "$MODE" == "debug" ]]; then
   FLUTTER_ARGS+=(--debug)
@@ -109,15 +113,9 @@ fi
 # 拷贝产物到统一目录，便于取包
 if [[ "$TARGET" == "apk" ]]; then
   SRC_DIR="$ROOT_DIR/build/app/outputs/flutter-apk"
-  shopt -s nullglob
-  APKS=("$SRC_DIR"/*"$FLAVOR"*.apk)
-  if [[ ${#APKS[@]} -eq 0 ]]; then
-    APKS=("$SRC_DIR"/*.apk)
-  fi
-  for apk in "${APKS[@]}"; do
-    cp -f "$apk" "$OUT_DIR/"
-    echo "已输出: $OUT_DIR/$(basename "$apk")"
-  done
+  APK_NAME="app-arm64-v8a-$FLAVOR-$MODE.apk"
+  cp -f "$SRC_DIR/$APK_NAME" "$OUT_DIR/"
+  echo "已输出: $OUT_DIR/$APK_NAME"
 else
   if [[ "$MODE" == "debug" ]]; then
     SRC_DIR="$ROOT_DIR/build/app/outputs/bundle/${FLAVOR}Debug"

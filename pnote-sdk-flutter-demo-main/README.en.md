@@ -76,8 +76,8 @@ The iOS app uses `FlutterSceneDelegate` and registers the native channels and Fl
 
 | Platform | English | 简体中文 |
 | --- | --- | --- |
-| Android | [Android SDK Development Guide](Android-SDK-Guide.en.md) | [Android SDK 开发文档](<android SDK开发文档.md>) |
-| iOS | [iOS SDK Development Guide](iOS-SDK-Guide.en.md) | [iOS SDK 开发文档](<iOS SDK开发文档.md>) |
+| Android | [Android SDK Development Guide](android/app/src/main/libs/Android-SDK-Guide.en.md) | [Android SDK 开发文档](<android/app/src/main/libs/android SDK开发文档.md>) |
+| iOS | [iOS SDK Development Guide](ios/Runner/sonilib/iOS-SDK-Guide.en.md) | [iOS SDK 开发文档](<ios/Runner/sonilib/iOS SDK开发文档.md>) |
 
 - [`lib/main.dart`](lib/main.dart) and [`lib/demo_function_panel.dart`](lib/demo_function_panel.dart) implement the Device tab and model-specific controls. [Demo feature list (Chinese)](<Demo功能列表.md>)
 - [`lib/provider_record_pen.dart`](lib/provider_record_pen.dart) sends commands, dispatches events, and manages device state.

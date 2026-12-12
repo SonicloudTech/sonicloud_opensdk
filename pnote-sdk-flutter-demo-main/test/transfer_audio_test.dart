@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:soni_sdk_demo/main.dart';
+import 'package:soni_sdk_demo/opus_packet_file.dart';
 import 'package:soni_sdk_demo/wave_write.dart';
 
 void main() {
@@ -64,6 +65,25 @@ void main() {
   });
   tearDown(() async {
     await directory.delete(recursive: true);
+  });
+
+  test('playback selects the most recently saved audio for each source', () async {
+    final earlier = DateTime.utc(2026, 1, 1);
+    final later = DateTime.utc(2026, 1, 2);
+    for (final (standard, alternate) in [
+      ('transfer_play.ogg', 'stereo_play.ogg'),
+      ('record_play.ogg', 'processed_mono.ogg'),
+    ]) {
+      final names = [standard, alternate];
+      expect(await latestSavedAudioName(directory, names), isNull);
+      final first = await File('${directory.path}/$standard').create();
+      final second = await File('${directory.path}/$alternate').create();
+      await first.setLastModified(earlier);
+      await second.setLastModified(later);
+      expect(await latestSavedAudioName(directory, names), alternate);
+      await second.delete();
+      expect(await latestSavedAudioName(directory, names), standard);
+    }
   });
 
   test('WAV keeps the PCM bytes and the existing audio format', () async {

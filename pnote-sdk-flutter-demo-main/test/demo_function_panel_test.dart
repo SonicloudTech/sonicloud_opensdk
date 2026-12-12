@@ -41,8 +41,6 @@ void main() {
     23,
     25,
     71,
-    69,
-    70,
   ];
 
   Future<void> emit(WidgetTester tester, Map<String, dynamic> event) async {
@@ -57,7 +55,7 @@ void main() {
   void panelTest(
     String name,
     Future<void> Function(WidgetTester, RecordPenProvider) body, {
-    bool showStereoPlayback = true,
+    Set<int> channelPlayback = const {67, 68, 69, 70},
   }) {
     testWidgets(name, (tester) async {
       messenger.setMockMethodCallHandler(channel, (_) async => null);
@@ -72,7 +70,7 @@ void main() {
               home: Scaffold(
                 body: SingleChildScrollView(
                   child: DemoFunctionPanel(
-                    showStereoPlayback: showStereoPlayback,
+                    channelPlayback: channelPlayback,
                     fileSelector: const Text('文件选择'),
                     deviceSelector: const Text('设备选择 / 连接'),
                     functionBuilder: (id) =>
@@ -137,22 +135,17 @@ void main() {
     final resume = tester.getCenter(find.text('DEMO-71'));
     expect(resume.dy, gain.dy);
     expect(resume.dx, greaterThan(gain.dx));
-    expect(
-      tester.getTopLeft(find.text('DEMO-23')).dy,
-      tester.getTopLeft(find.text('DEMO-69')).dy,
-    );
-    expect(
-      tester.getTopLeft(find.text('DEMO-69')).dy,
-      tester.getTopLeft(find.text('DEMO-70')).dy,
-    );
   });
 
   panelTest(
-    'the panel without stereo playback still shows the resume control',
+    'the panel only shows extra playback controls for saved audio',
     (tester, _) async {
-      expect(visibleFunctions(tester), common.where((id) => id < 67 || id == 71));
+      expect(
+        visibleFunctions(tester),
+        common.where((id) => id < 68 || id == 71),
+      );
     },
-    showStereoPlayback: false,
+    channelPlayback: const {67},
   );
 
   Finder deviceTitle(int type) =>
@@ -174,23 +167,27 @@ void main() {
   const cb08 = [39, 40, 42, 41, 43, 44, 45, 52, 53, 54, 55, 56];
   const heartbeatOta = [39, 40, 42, 41, 43, 44, 45, 52, 53, 54, 63, 64, 65, 55, 56];
   const bangke = [...heartbeatOta, 57];
+  const directWifi = [48, 51, 50, 5, 47];
   const devices = {
     1: ('CB08', [35, 36, 37, 38, 26, 18, 19, 53, 54]),
     3: ('CB08', cb08),
     4: ('CB08', cb08),
-    5: ('D10', [48, 51, 50, 49, 5, 47]),
+    5: ('D10', directWifi),
     8: ('CB08', cb08),
     40: ('其他', [39, 40, 42, 41, 43, 44, 45, 52, 55, 56]),
-    48: ('JL01（新版7911）', [...cb08]),
-    49: ('JL01（新版7911）', cb08),
+    48: ('JL01（新版7911 公版）', cb08),
+    49: ('江苏移动（新版7911）', cb08),
+    50: ('四川移动（新版7012）', cb08),
     64: ('JL02（爱国者7012）', heartbeatOta),
     65: ('JL02（爱国者 7012）', heartbeatOta),
     66: ('JL02（AOC 7012）', heartbeatOta),
-    198: ('C08-FB', [39, 40, 42, 41, 43, 5, 47, 57]),
+    185: ('L09', [2, 39, 40, 42, 41, 43, 44, 45, 5, 47, 46, 13, 3, 4, 57]),
+    198: ('C08-FB', [39, 40, 42, 41, 43, 5, 47, 45, 57]),
     199: ('C08-DX', [39, 40, 42, 41, 43, 44, 45, 5, 47, 6, 57]),
     200: ('C08-AI', [39, 40, 42, 41, 43, 44, 45, 57]),
-    201: ('L09', [2, 39, 40, 42, 41, 43, 44, 45, 5, 47, 46, 13, 3, 4, 57]),
+    201: ('L09-GT', [2, 39, 40, 42, 41, 43, 44, 45, 5, 47, 46, 13, 3, 4, 57]),
     202: ('C10', [2, 39, 40, 42, 41, 43, 44, 45, 5, 47, 46, 57, 3, 4]),
+    217: ('L09 Wi-Fi直传', directWifi),
     999: ('其他', [39, 40, 42, 41, 43, 44, 45, 52, 55, 56]),
   };
 
@@ -218,6 +215,12 @@ void main() {
       });
       expect(visibleFunctions(tester), [...common, ...entry.value.$2]);
       expectTitle(tester, entry.key, entry.value.$1, 'Soni');
+      if (entry.key == 5 || entry.key == 217) {
+        final rowY = tester.getCenter(find.text('DEMO-48')).dy;
+        for (final id in directWifi.skip(1)) {
+          expect(tester.getCenter(find.text('DEMO-$id')).dy, rowY);
+        }
+      }
       if (entry.key == 3 || entry.key == 4) {
         expect(
           tester.getTopLeft(find.text('DEMO-55')).dy,

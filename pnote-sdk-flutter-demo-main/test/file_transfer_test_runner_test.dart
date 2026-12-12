@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:soni_sdk_demo/demo_theme.dart';
+import 'package:soni_sdk_demo/device_auth_config.dart';
 import 'package:soni_sdk_demo/file_transfer_test/file_transfer_test_module.dart';
 import 'package:soni_sdk_demo/file_transfer_test/file_transfer_test_runner.dart';
 import 'package:soni_sdk_demo/provider_record_pen.dart';
@@ -65,6 +66,41 @@ void main() {
   Iterable<MethodCall> transfers() =>
       calls.where((call) => call.method == 'startGetFile');
 
+  Iterable<MethodCall> commands(String method) =>
+      calls.where((call) => call.method == method);
+
+  Future<void> disconnect(WidgetTester tester) => emit(tester, {
+    'cmd': 2,
+    'data': {'connect_state': 0, 'address': 'null'},
+  });
+
+  Future<void> discover(WidgetTester tester, String address) => emit(tester, {
+    'cmd': 1,
+    'state': 0,
+    'data': {'name': 'Pen', 'address': address, 'productType': 48},
+  });
+
+  Future<void> connected(
+    WidgetTester tester,
+    String address, {
+    int type = 48,
+  }) => emit(tester, {
+    'cmd': 2,
+    'data': {
+      'connect_state': 1,
+      'name': 'Pen',
+      'address': address,
+      'productType': type,
+    },
+  });
+
+  Future<void> authReply(WidgetTester tester, Object result, {int state = 0}) =>
+      emit(tester, {
+        'cmd': 31,
+        'state': state,
+        'data': {'authkey_state': result},
+      });
+
   void transferTest(
     String name,
     Future<void> Function(
@@ -75,6 +111,7 @@ void main() {
     body, {
     int type = 48,
     bool nameOnly = false,
+    String Function()? readAuthKey,
   }) {
     testWidgets(name, (tester) async {
       calls.clear();
@@ -93,7 +130,11 @@ void main() {
       messenger.setMockMethodCallHandler(events, (_) async => null);
       final provider = RecordPenProvider();
       await provider.init();
-      final runner = FileTransferTestRunner(provider, onReport: report.write);
+      final runner = FileTransferTestRunner(
+        provider,
+        readAuthKey: readAuthKey,
+        onReport: report.write,
+      );
       try {
         await emit(tester, {
           'cmd': 2,
@@ -273,6 +314,186 @@ void main() {
   );
 
   transferTest(
+    'single-file switch reconnects after success and failure without reloading files',
+    (tester, provider, runner) async {
+      final refresh = runner.refreshFiles();
+      await list(tester);
+      await refresh;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: createDemoTheme(),
+          home: Scaffold(
+            body: FileTransferTestModule(provider: provider, runner: runner),
+          ),
+        ),
+      );
+      final toggle = find.byType(Switch);
+      final start = find.text('单个传输');
+      expect(toggle, findsOneWidget);
+      expect(tester.widget<Switch>(toggle).value, isFalse);
+      expect(
+        tester.getCenter(toggle).dx,
+        greaterThan(tester.getCenter(start).dx),
+      );
+      await tester.tap(toggle);
+      await tester.enterText(find.byType(TextField), '3');
+      await tester.tap(start);
+      await flush(tester);
+      expect(transfers().single.arguments, {'fileName': 'b.opus', 'offset': 0});
+      expect(tester.widget<Switch>(toggle).onChanged, isNull);
+
+      await audio(tester, 4096);
+      await result(tester, 'b.opus', 0);
+      expect(commands('close'), hasLength(1));
+      expect(commands('startSearch'), isEmpty);
+      await disconnect(tester);
+      expect(commands('startSearch'), hasLength(1));
+      expect(runner.files.last.name, 'b.opus');
+      await discover(tester, 'other-device');
+      expect(commands('connect'), isEmpty);
+      await discover(tester, 'test-device');
+      expect(commands('connect').single.arguments['address'], 'test-device');
+      expect(transfers(), hasLength(1));
+      await connected(tester, 'test-device');
+      await flush(tester, const Duration(seconds: 2));
+      expect(transfers(), hasLength(2));
+      expect(transfers().last.arguments, {'fileName': 'b.opus', 'offset': 0});
+
+      await result(tester, 'b.opus', 99);
+      expect(commands('close'), hasLength(2));
+      expect(commands('stopGetFile'), isEmpty);
+      await disconnect(tester);
+      await discover(tester, 'test-device');
+      await connected(tester, 'test-device');
+      await flush(tester, const Duration(seconds: 2));
+      expect(transfers(), hasLength(3));
+      await audio(tester, 4096);
+      await result(tester, 'b.opus', 0);
+      expect(commands('close'), hasLength(3));
+      expect(runner.isRunning, isTrue);
+      await disconnect(tester);
+      await discover(tester, 'test-device');
+      await connected(tester, 'test-device');
+      expect(runner.isRunning, isFalse);
+      expect(provider.isConnected, isTrue);
+      expect(runner.completed, 3);
+      expect(runner.successes, 2);
+      expect(runner.failureCounts, {'文件传输回包异常': 1});
+      expect(commands('getRecordFileList'), hasLength(1));
+      expect(runner.files.last.sizeBytes, 4096);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  transferTest('interrupt cancels a pending reconnect and further transfers', (
+    tester,
+    provider,
+    runner,
+  ) async {
+    final run = runner.start(
+      fileName: 'a.opus',
+      repetitions: 2,
+      reconnectAfterTransfer: true,
+    );
+    await list(tester);
+    await disconnect(tester);
+    expect(runner.failureCounts, {'设备已断开或已切换': 1});
+    await discover(tester, 'test-device');
+    expect(commands('connect'), hasLength(1));
+    final stopping = runner.interrupt();
+    await flush(tester);
+    await stopping;
+    await run;
+    expect(commands('close'), hasLength(2));
+    await disconnect(tester);
+    expect(transfers(), hasLength(1));
+    expect(runner.status, '测试已中断');
+    expect(provider.audioDecodeAndStoreEnabled, isTrue);
+  });
+
+  transferTest(
+    'an AuthKey device waits for authentication on the initial connection and each reconnect',
+    (tester, provider, runner) async {
+      final run = runner.start(
+        fileName: 'a.opus',
+        repetitions: 2,
+        reconnectAfterTransfer: true,
+      );
+      await flush(tester);
+      expect(commands('authkeyConnect'), hasLength(1));
+      expect(commands('getRecordFileList'), isEmpty);
+      expect(transfers(), isEmpty);
+      await authReply(tester, '0');
+      await list(tester);
+      expect(transfers(), hasLength(1));
+
+      for (var round = 1; round <= 2; round++) {
+        await audio(tester, 2048);
+        await result(tester, 'a.opus', 0);
+        await disconnect(tester);
+        await discover(tester, 'test-device');
+        expect(commands('authkeyConnect'), hasLength(round));
+        await connected(tester, 'test-device', type: 202);
+        await flush(tester, const Duration(seconds: 2));
+        expect(transfers(), hasLength(round));
+        expect(runner.isRunning, isTrue);
+        expect(commands('authkeyConnect'), hasLength(round + 1));
+        await authReply(tester, 0);
+        if (round == 1) await flush(tester, const Duration(seconds: 2));
+      }
+
+      await run;
+      expect(runner.successes, 2);
+      expect(commands('getRecordFileList'), hasLength(1));
+      expect(
+        commands('authkeyConnect').map((call) => call.arguments['authkey']),
+        everyElement(deviceAuthKeys[202]),
+      );
+    },
+    type: 202,
+  );
+
+  final customAuthKey = List.filled(64, 'a').join();
+  var enteredAuthKey = customAuthKey;
+  transferTest(
+    'a failed AuthKey response after reconnect stops the next file transfer',
+    (tester, provider, runner) async {
+      final run = runner.start(
+        fileName: 'a.opus',
+        repetitions: 2,
+        reconnectAfterTransfer: true,
+      );
+      await flush(tester);
+      expect(
+        commands('authkeyConnect').single.arguments['authkey'],
+        customAuthKey,
+      );
+      await authReply(tester, 0);
+      await list(tester);
+      await audio(tester, 2048);
+      await result(tester, 'a.opus', 0);
+      await disconnect(tester);
+      enteredAuthKey = deviceAuthKeys[201]!;
+      await discover(tester, 'test-device');
+      await connected(tester, 'test-device', type: 201);
+      expect(
+        commands('authkeyConnect').last.arguments['authkey'],
+        customAuthKey,
+      );
+      await authReply(tester, 0, state: 1);
+      await flush(tester, const Duration(seconds: 2));
+      expect(runner.isRunning, isFalse);
+      await run;
+      expect(transfers(), hasLength(1));
+      expect(runner.completed, 1);
+      expect(runner.status, contains('设备认证失败'));
+      expect(provider.audioDecodeAndStoreEnabled, isTrue);
+    },
+    type: 201,
+    readAuthKey: () => enteredAuthKey,
+  );
+
+  transferTest(
     'single-file button only transfers the selected file after list changes',
     (tester, provider, runner) async {
       final refresh = runner.refreshFiles();
@@ -287,7 +508,7 @@ void main() {
       await tester.tap(find.text(provider.recordFiles.first.displayLabel).last);
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextField), '3');
-      await tester.tap(find.text('单文件重复传输测试'));
+      await tester.tap(find.text('单个传输'));
       await flush(tester);
       await emit(tester, {
         'cmd': 4, 'state': '0', 'finish': 0,

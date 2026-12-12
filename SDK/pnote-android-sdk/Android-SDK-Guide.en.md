@@ -1,10 +1,12 @@
 # Soni Android SDK Development Guide
 
-[Android SDK 中文文档](<android SDK开发文档.md>) · [iOS SDK guide](iOS-SDK-Guide.en.md) · [Demo README](README.en.md)
+[Android SDK 中文文档](<android SDK开发文档.md>) · [iOS SDK guide](../pnote-ios-sdk/iOS-SDK-Guide.en.md) · [Demo README](../../pnote-sdk-flutter-demo-main/README.en.md)
+
+This guide covers SDK setup, public APIs, and the callbacks your app receives.
 
 ## Integrate and initialize the SDK
 
-Copy the SDK AAR into your app module's `src/main/libs/` directory. The demo's bundled AAR is in [`android/app/src/main/libs/`](android/app/src/main/libs/). Add the AAR and its dependencies to the app module's Gradle configuration. This example uses Kotlin DSL. See the [demo's build file](android/app/build.gradle.kts) for the full app configuration.
+Copy the SDK AAR into your app module's `src/main/libs/` directory. The demo's bundled AAR is in [`android/app/src/main/libs/`](../../pnote-sdk-flutter-demo-main/android/app/src/main/libs/). Add the AAR and its dependencies to the app module's Gradle configuration. This example uses Kotlin DSL. See the [demo's build file](../../pnote-sdk-flutter-demo-main/android/app/build.gradle.kts) for the full app configuration.
 
 ```kotlin
 dependencies {
@@ -25,6 +27,8 @@ dependencies {
 }
 ```
 
+To enable right-channel voice activity detection (VAD), follow the instructions for adding or reusing ONNX Runtime in the host app. [ONNX Runtime setup](<ONNX Runtime 添加说明.md>)
+
 Call `PNote.init(Context context, DeviceDataListener listener)` with your app or activity context before issuing commands. Both classes are in `com.wind.pnote.ui`.
 
 | Listener method | Payload |
@@ -32,12 +36,15 @@ Call `PNote.init(Context context, DeviceDataListener listener)` with your app or
 | `onDeviceDataEvent(String data)` | JSON command results and unsolicited device events |
 | `onDeviceRecordData(byte[] data)` | Live recording audio |
 | `onDeviceFileData(byte[] data)` | Audio from a recorder file transfer |
+| `onDeviceStereoAudioData(int type, int sourceType, byte[] data)` | Left-channel audio from a stereo recording or a right-channel voice activity result |
 
-Declare and request the Bluetooth, location, and nearby Wi-Fi permissions required by the Android version and operation. [Demo AndroidManifest.xml](android/app/src/main/AndroidManifest.xml)
+For stereo recordings, `type=0, sourceType=0` carries live left-channel audio, and `type=1, sourceType=1` carries left-channel audio from a BLE or Wi-Fi file transfer. Each audio callback contains one variable-length 48 kHz, 20 ms mono Opus packet. `type=2, sourceType=0` carries a one-byte right-channel voice activity result. The values are `0` for no speech, `1` for speech, and `2` when detection is unavailable. File resume offsets refer to bytes in the original device file.
+
+Declare and request the Bluetooth, location, and nearby Wi-Fi permissions required by the Android version and operation. [Demo AndroidManifest.xml](../../pnote-sdk-flutter-demo-main/android/app/src/main/AndroidManifest.xml)
 
 ### Event format
 
-Device events are asynchronous. Use `cmd` to dispatch each event. The top-level `state` is typically `0` for a normal response and nonzero for an error. Check any command-specific field in `data` to confirm the device operation succeeded.
+Device events are asynchronous. Use the SDK event identifier `cmd` to dispatch each event. The top-level `state` is typically `0` for a normal response and nonzero for an error. Check any command-specific field in `data` to confirm the device operation succeeded.
 
 ```json
 {
@@ -51,7 +58,7 @@ Device events are asynchronous. Use `cmd` to dispatch each event. The top-level 
 }
 ```
 
-The API names below are static methods on `PNote`. See the [Android bridge](android/app/src/main/kotlin/com/soni/soni_sdk_demo/MainActivity.kt) for usage from Kotlin.
+The API names below are static methods on `PNote`. See the [Android bridge](../../pnote-sdk-flutter-demo-main/android/app/src/main/kotlin/com/soni/soni_sdk_demo/MainActivity.kt) for usage from Kotlin.
 
 ## Discover and connect to a recorder
 
@@ -63,13 +70,13 @@ The API names below are static methods on `PNote`. See the [Android bridge](andr
 | Check the connection | `isDeviceConnected()` | `cmd=2` |
 | Disconnect | `closeConnect()` | `cmd=2` |
 
-Use the name and address from the scan event. Treat `1` or `true` in `connect_state` as connected and `0` or `false` as disconnected. The SDK also reports unexpected disconnects, such as when the recorder is powered off. Synchronize the recorder clock after connecting. See [Device information and settings](#device-information-and-settings).
+Use the name and address from the scan event. The SDK returns `productType` as a string. In the connection event, `connect_state` is `"true"` when connected and `"false"` when disconnected. The SDK also reports unexpected disconnects, such as when the recorder is powered off. Synchronize the recorder clock after connecting. See [Device information and settings](#device-information-and-settings).
 
 ### AuthKey authentication and binding
 
-On models that support AuthKey, connect over Bluetooth first. Pass the device's current AuthKey to `authkeyConnect`, then wait for `cmd=31` and confirm that authentication succeeded. Keep Bluetooth connected when calling the change or reset method below.
+When AuthKey is required, connect over Bluetooth first. Pass the device's current AuthKey to `authkeyConnect`, then wait for `cmd=31` and confirm that authentication succeeded. Keep Bluetooth connected when calling the change or reset method below.
 
-The key is 64 hexadecimal characters (32 bytes). Either letter case is accepted, with optional surrounding whitespace and an optional `0x` or `0X` prefix. The prefix is excluded from the 64-character count. Invalid keys passed to authentication or key rotation throw `IllegalArgumentException` before a command is sent.
+The key is 64 hexadecimal characters (32 bytes). Either letter case is accepted, with optional surrounding whitespace and an optional `0x` or `0X` prefix. The prefix is excluded from the 64-character count. Invalid keys passed to authentication or key rotation throw `IllegalArgumentException`.
 
 | API | Event | Effect |
 | --- | --- | --- |
@@ -77,7 +84,7 @@ The key is 64 hexadecimal characters (32 bytes). Either letter case is accepted,
 | `ResetAuthkey(String authkey)` | `cmd=32` | Set a new key after authenticating with the current key |
 | `UnbondAuthkey()` | `cmd=33` | Remove the binding and reset the AuthKey to the factory key after authenticating |
 
-All three events report `data.authkey_state` as a decimal string. Use the recorder's firmware protocol to interpret the operation result. Method names are case-sensitive.
+All three events report `data.authkey_state` as a decimal string. `"0"` means the operation succeeded and `"1"` means it failed. Check this field to confirm the result. Method names are case-sensitive.
 
 Once the device confirms success, the change or reset takes effect on the next Bluetooth connection. On that connection, authenticate with the new AuthKey after a change or with the factory AuthKey after a reset.
 
@@ -97,7 +104,7 @@ Validate device names as 2–16 ASCII letters or digits (`[A-Za-z0-9]`). The nam
 
 | Operation | API | Event and fields |
 | --- | --- | --- |
-| Start recording | `startRecord()` or `startRecord(int boneMic)` on L09 | `cmd=3`: `record_state`, `fileName` |
+| Start recording | `startRecord()` or `startRecord(int boneMic)` when microphone selection is supported | `cmd=3`: `record_state`, `fileName` |
 | Pause recording | `pauseRecord()` | `cmd=3` |
 | Resume recording | `continueRecord()` | `cmd=3` |
 | Stop recording | `stopRecord()` | `cmd=3` |
@@ -107,7 +114,15 @@ Validate device names as 2–16 ASCII letters or digits (`[A-Za-z0-9]`). The nam
 
 For `cmd=3`, `record_state` is `0` for idle or stopped, `1` for recording, and `2` for paused. `onDeviceRecordData` delivers live audio. The documented Opus format is 16 kHz mono with 40 bytes per frame.
 
-On L09, use `startRecord(0)` for the digital microphone or `startRecord(1)` for the bone-conduction microphone. Other values throw `IllegalArgumentException` before a recording command is sent.
+When microphone selection is supported, use `startRecord(0)` for the digital microphone or `startRecord(1)` for the bone-conduction microphone. Other values throw `IllegalArgumentException`.
+
+### Phone attachment mode
+
+When phone attachment detection is supported, `onDeviceDataEvent(String data)` reports attachment status with `cmd="104"`. The string `data.mode` is `"0"` when the recorder is detached and `"1"` when it is attached to the phone.
+
+```json
+{"cmd":"104","state":"0","data":{"mode":"1"}}
+```
 
 ### Recorder button requests
 
@@ -137,16 +152,6 @@ Call `sendAppShowState(int state)` when the app lifecycle changes. Pass `1` on e
 
 Pass a nonempty filename. Use offset `0` to download from the beginning. For range downloads, `end` must be greater than `offset`.
 
-### Offline file transfer interval
-
-After connecting over Bluetooth, call `sendFileTimeInterval(byte interval)` to set the spacing between device packets in milliseconds. The demo accepts `13–255` ms. Validate the integer before converting it to a Java `byte` or Kotlin `Byte`, including values in `128–255`.
-
-```java
-PNote.sendFileTimeInterval((byte) 20);
-```
-
-The device reports `cmd=100`. `data.offline_transfer_interval_state` is `0` for success and `1` for failure.
-
 ## Wi-Fi
 
 Use quick connect to open the recorder hotspot and connect to it.
@@ -158,13 +163,13 @@ Use quick connect to open the recorder hotspot and connect to it.
 | `connectDeviceWiFi()` / `disconnectDeviceWiFi()` | Initiate or close the connection to the recorder over Wi-Fi |
 | `getDeviceWiFiState()` | Query the recorder's TCP connection status |
 
-These methods report through `cmd=12` with `data.wifi_state` and `data.wifiName`. The recorder can also send this event when a phone joins its hotspot. The [README status table](README.en.md#wi-fi-status-codes) lists all six values. Wait for `wifi_state=2` before starting a Wi-Fi transfer or UFW update.
+These methods report through `cmd=12` with `data.wifi_state` and `data.wifiName`. The recorder can also send this event when a phone joins its hotspot. The [README status table](../../pnote-sdk-flutter-demo-main/README.en.md#wi-fi-status-codes) lists all six values. Wait for `wifi_state=2` before starting a Wi-Fi transfer or UFW update.
 
 ### Quick connect to the recorder hotspot
 
 To disconnect from Wi-Fi, or if quick connect fails, call `disconnectDeviceWiFi()` and then `closeWiFi()`.
 
-Keep Bluetooth connected and finish AuthKey authentication first on models that require it. Quick connect opens the device hotspot, joins it, and establishes TCP. Handle any network-join confirmation shown by Android.
+Keep Bluetooth connected and finish AuthKey authentication first if required. Quick connect opens the device hotspot, joins it, and establishes TCP. Handle any network-join confirmation shown by Android.
 
 ```java
 PNote.quickConnectDeviceWiFi("12345678", 30, 10);
@@ -175,7 +180,7 @@ Choose the call that matches the device hotspot. Pass its current password or an
 
 ### Set the recorder hotspot password
 
-With Bluetooth connected, call `SetWifiPassword(String password)` on supported models. The password must contain 8–16 characters. Invalid values throw `IllegalArgumentException`. The result is sent as `cmd=34` with `data.wifi_password_state`, a decimal string defined by the recorder firmware. After confirmed success, the new password takes effect on the next hotspot start.
+With Bluetooth connected, call `SetWifiPassword(String password)` when hotspot password configuration is supported. The password must contain 8–16 characters. Invalid values throw `IllegalArgumentException`. The result is sent as `cmd=34` with `data.wifi_password_state`, a decimal string. `"0"` means success and `"1"` means failure. After confirmed success, the new password takes effect on the next hotspot start.
 
 ### Configure Wi-Fi Direct upload
 
@@ -192,39 +197,43 @@ For `cmd=27` and `cmd=28`, `wifi_direct_state` is `0` for success and `1` for fa
 
 ## Firmware updates
 
-### UFW OTA
+### Pass a firmware file
+
+The demo uses the following Wi-Fi flow for `.ufw` firmware.
 
 1. Confirm the battery is above 20% and the recorder has an active TCP connection (`wifi_state=2`).
 2. Call `getDeviceVersionCode()` and read `data.versionCode` from `cmd=18`. It is a string such as `"0001"`. Continue if the target firmware version code is newer than the installed one.
 3. Call `requestDeviceGotoOtaMode()` and wait for `cmd=19`. Read `data.prepareState`. Values `0` and `3` mean the device can enter OTA mode. Value `1` means it cannot enter, for example because the SD card or storage is unavailable or full. Value `2` means the TCP connection is missing.
-4. Pass the entire UFW firmware file to `sendOtaFile(byte[] data)` in one call. The SDK splits it into packets. Track bytes sent and total bytes in `data.progress` and `data.total` from `cmd=20`. If Bluetooth or Wi-Fi disconnects during transfer, the recorder exits OTA mode.
-5. Wait for `cmd=21`. `data.receiveState=0` means the recorder received the file and is preparing to restart. A value of `1` means the file was rejected. After restart, reconnect over Bluetooth and call `getDeviceVersionCode()` again. Compare the returned code with the target to verify the update.
+4. Pass the entire UFW firmware file to `sendOtaFile(byte[] data)` in one call. Track bytes sent and total bytes in `data.progress` and `data.total` from `cmd=20`. If Bluetooth or Wi-Fi disconnects during transfer, the recorder exits OTA mode.
+5. Wait for `cmd=21`. `data.receiveState="0"` means the recorder received the file and is preparing to restart. A value of `"1"` means the transfer failed. After restart, reconnect over Bluetooth and call `getDeviceVersionCode()` again. Compare the returned code with the target to verify the update.
 
-### BK OTA
+### Pass a firmware download URL
 
-Call `getBKHDVersion()` and compare the installed BK firmware version with the target version. To update, host the firmware at an HTTP or HTTPS URL that the recorder can reach. The response must include `Content-Length`. Pass the URL to `setBK_UPGRADEHD(String url)`. If the filename contains special characters, percent-encode the filename component of the path and pass the full URL as a normal URL.
+Call `getBKHDVersion()` to read the current version. If an update is needed, pass a reachable HTTP or HTTPS download URL to `setBK_UPGRADEHD(String url)`. The response must include `Content-Length`. If the filename contains special characters, percent-encode the filename component of the path and pass the full URL.
 
-BK events use `cmd=40` or `cmd=41`. A raw `cmd=40` event can carry `data.log`. For structured events, read `data.type` and `data.value`.
+Handle the `cmd="41"` event. Both `data.type` and `data.value` are strings.
 
-| Type | Meaning of `value` |
+| `data.type` | Meaning of `data.value` |
 | --- | --- |
-| `01` | BK firmware version |
-| `08` | URL accepted (`0`) or rejected (`1`) |
-| `09` | Download progress (`0–100`) |
-| `0A` | Firmware validation passed (`0`) or failed (`1`) |
+| `"1"` | Current firmware version |
+| `"8"` | URL accepted (`"0"`) or rejected (`"1"`) |
+| `"9"` | Download progress as a percentage (`0–100`) |
+| `"10"` | Firmware validation passed (`"0"`) or failed (`"1"`) |
 
-Android can report the validation type as decimal `10`. The demo accepts events from either command ID and verifies the resulting firmware version after a successful validation.
+```json
+{"cmd":"41","state":"0","data":{"type":"9","value":"70"}}
+```
+
+After the update completes, query the firmware version again and compare it with the target version.
 
 ## Device heartbeat
 
-Keep Bluetooth connected to a JieLi recorder that supports the heartbeat protocol. Call `setHeartbeatDataState(int state)` with `1` to enable device heartbeats or `0` to disable them. Other values throw `IllegalArgumentException`.
+Keep Bluetooth connected when using the heartbeat APIs. Call `setHeartbeatDataState(int state)` with `1` to enable device heartbeats or `0` to disable them. Other values throw `IllegalArgumentException`.
 
-| Direction | Protocol command | Event or action |
-| --- | --- | --- |
-| Recorder to app | `0x32` | `cmd=101`, the recorder sent a heartbeat |
-| App to recorder | `0x33` | Call `sendBackHeartbeatData()` to reply |
-| App to recorder | `0x34` | Call `setHeartbeatDataState(int state)` to configure heartbeats |
-| Recorder to app | `0x35` | `cmd=102`, the recorder reports the setting |
+| SDK event `cmd` | Meaning |
+| --- | --- |
+| `"101"` | The recorder sent a heartbeat |
+| `"102"` | The recorder reports the heartbeat setting result |
 
 Reply to a successful `cmd=101` event without waiting for `cmd=102`. This example shows the heartbeat branch within `onDeviceDataEvent`. Use the same listener to dispatch the other device events.
 
@@ -248,7 +257,7 @@ For `cmd=102`, `data.heartbeat_state` is `"00"` when enabled and `"01"` when dis
 
 ## Device information and settings
 
-Call `syncTime()` after connecting and again after successful AuthKey authentication. The SDK handles time synchronization for each device model.
+Call `syncTime()` after connecting and again after successful AuthKey authentication.
 
 | API | Event and fields |
 | --- | --- |

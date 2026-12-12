@@ -5,6 +5,23 @@ import 'package:opus_dart/opus_dart.dart';
 
 import 'wave_write.dart';
 
+Future<String?> latestSavedAudioName(
+  Directory directory,
+  Iterable<String> names,
+) async {
+  String? latestName;
+  DateTime? latestModified;
+  for (final name in names) {
+    final stat = await File('${directory.path}/$name').stat();
+    if (stat.type != FileSystemEntityType.file) continue;
+    if (latestModified == null || stat.modified.isAfter(latestModified)) {
+      latestName = name;
+      latestModified = stat.modified;
+    }
+  }
+  return latestName;
+}
+
 abstract interface class OpusPacketFile {
   File get file;
   double get durationSeconds;

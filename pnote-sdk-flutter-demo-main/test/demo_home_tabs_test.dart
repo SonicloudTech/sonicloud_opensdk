@@ -160,7 +160,7 @@ void main() {
     expect(find.byType(TextFormField), findsNothing);
     expect(find.text('文件传输测试'), findsOneWidget);
     expect(find.text('全部文件传输测试'), findsOneWidget);
-    expect(find.text('单文件重复传输测试'), findsOneWidget);
+    expect(find.text('单个传输'), findsOneWidget);
     await emitConnection(30);
     expect(find.text('杰理OTA自动化测试'), findsNothing);
     expect(find.text('文件传输测试'), findsOneWidget);

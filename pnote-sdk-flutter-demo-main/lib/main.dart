@@ -157,12 +157,10 @@ class _MyHomePageState extends State<MyHomePage> {
   bool _transferStarting = false;
   Future<void>? _recordFinishRequest;
   bool _recordAudioFinished = false;
-  bool _recordAudioExists = false;
-  bool _transferAudioExists = false;
+  String? _recordPlaybackName;
+  String? _transferPlaybackName;
   bool _leftChannelAudioExists = false;
   bool _rightChannelAudioExists = false;
-  bool _stereoAudioExists = false;
-  bool _processedMonoAudioExists = false;
   bool _audioExportInProgress = false;
   String _appVersion = '';
   DeviceLocalizations _strings = const DeviceLocalizations();
@@ -202,6 +200,7 @@ class _MyHomePageState extends State<MyHomePage> {
         if (!enabled) await _recordFinishRequest;
         await _setAudioDecodeAndStoreEnabled(enabled);
       },
+      readAuthKey: () => _authkeyController.text,
       canStartTest: () => !_otaRunner.isRunning && !_bluetoothTestRunner.isRunning && !_bkOtaRunner.isBusy,
       onReport: _testReports.append,
     );
@@ -244,6 +243,7 @@ class _MyHomePageState extends State<MyHomePage> {
           await _processAudioFrame(frame, audioType, channel: channel);
           if (channel == null ||
               channel == AudioChannel.stereo ||
+              channel == AudioChannel.fileLeft ||
               channel == AudioChannel.processedMono) {
             _logAudioProgress(frame, audioType);
           }
@@ -377,6 +377,10 @@ class _MyHomePageState extends State<MyHomePage> {
 
   String _formatEventLog(dynamic event) {
     if (event is! Map) return event.toString();
+    if (event[RecordPenProvider.fileTransferChannelKey]
+        case final String channel) {
+      return '[蓝牙调试][文件传输] $channel';
+    }
     if (event[RecordPenProvider.fileTransferSizeKey] case final FileTransferSizeCheck check) {
       return '[蓝牙调试][文件传输] ${check.fileName} ${_strings.fileSizeCheck(check)}';
     }
@@ -463,6 +467,7 @@ class _MyHomePageState extends State<MyHomePage> {
     final writers = _packetAudioWriters[audioType];
     if (_useOggStorage || writers != null) {
       final writer =
+          writers?[AudioChannel.fileLeft] ??
           writers?[AudioChannel.stereo] ??
           writers?[AudioChannel.processedMono] ??
           writers?[AudioChannel.left] ??
@@ -644,7 +649,7 @@ class _MyHomePageState extends State<MyHomePage> {
     await _closePacketAudioWriters(AudioDataType.record, save: false);
     if (_useOggStorage) {
       _openPacketAudio(dir, AudioDataType.record, null);
-      if (mounted) setState(() => _recordAudioExists = false);
+      if (mounted) setState(() => _recordPlaybackName = null);
       return;
     }
     await _recordPcmSink?.close();
@@ -702,7 +707,7 @@ class _MyHomePageState extends State<MyHomePage> {
     await _closePacketAudioWriters(AudioDataType.file, save: false);
     if (_useOggStorage) {
       _openPacketAudio(dir, AudioDataType.file, null);
-      if (mounted) setState(() => _transferAudioExists = false);
+      if (mounted) setState(() => _transferPlaybackName = null);
       return;
     }
     await _transferPcmSink?.close();
@@ -931,7 +936,7 @@ class _MyHomePageState extends State<MyHomePage> {
       final name = switch (channel) {
         AudioChannel.left => _leftChannelAudioName,
         AudioChannel.right => _rightChannelAudioName,
-        AudioChannel.stereo => _stereoAudioName,
+        AudioChannel.stereo || AudioChannel.fileLeft => _stereoAudioName,
         AudioChannel.processedMono => _processedMonoAudioName,
         null => _isRecordAudio(audioType) ? _recordAudioName : _transferAudioName,
       };
@@ -1031,40 +1036,37 @@ class _MyHomePageState extends State<MyHomePage> {
     );
   }
 
-  /// 刷新本地音频文件是否存在，用于控制播放按钮的可用状态
+  /// 每个播放入口使用该来源最近保存的音频。
   Future<void> _refreshAudioExists() async {
     final dir = await _ensureDirectory();
-    final recordExists =
-        _packetAudioWriters[AudioDataType.record]?[null] == null &&
-        await File('${dir.path}/$_recordAudioName').exists();
-    final transferExists =
-        _packetAudioWriters[AudioDataType.file]?[null] == null &&
-        await File('${dir.path}/$_transferAudioName').exists();
+    final recordName = _packetAudioWriters[AudioDataType.record]?[null] == null
+        ? await latestSavedAudioName(dir, [
+            _recordAudioName,
+            if (_supportsStereoAudio) _processedMonoAudioName,
+          ])
+        : null;
+    final transferName = _packetAudioWriters[AudioDataType.file]?[null] == null
+        ? await latestSavedAudioName(dir, [
+            _transferAudioName,
+            if (_supportsStereoAudio) _stereoAudioName,
+          ])
+        : null;
     final leftExists =
         _supportsStereoAudio &&
         await File('${dir.path}/$_leftChannelAudioName').exists();
     final rightExists =
         _supportsStereoAudio &&
         await File('${dir.path}/$_rightChannelAudioName').exists();
-    final stereoExists =
-        _supportsStereoAudio && await File('${dir.path}/$_stereoAudioName').exists();
-    final processedMonoExists =
-        _supportsStereoAudio &&
-        await File('${dir.path}/$_processedMonoAudioName').exists();
     if (!mounted) return;
-    if (recordExists != _recordAudioExists ||
-        transferExists != _transferAudioExists ||
+    if (recordName != _recordPlaybackName ||
+        transferName != _transferPlaybackName ||
         leftExists != _leftChannelAudioExists ||
-        rightExists != _rightChannelAudioExists ||
-        stereoExists != _stereoAudioExists ||
-        processedMonoExists != _processedMonoAudioExists) {
+        rightExists != _rightChannelAudioExists) {
       setState(() {
-        _recordAudioExists = recordExists;
-        _transferAudioExists = transferExists;
+        _recordPlaybackName = recordName;
+        _transferPlaybackName = transferName;
         _leftChannelAudioExists = leftExists;
         _rightChannelAudioExists = rightExists;
-        _stereoAudioExists = stereoExists;
-        _processedMonoAudioExists = processedMonoExists;
       });
     }
   }
@@ -1658,7 +1660,10 @@ class _MyHomePageState extends State<MyHomePage> {
                     ],
                   ),
                   functionBuilder: _buildFunction,
-                  showStereoPlayback: _supportsStereoAudio,
+                  channelPlayback: {
+                    if (_leftChannelAudioExists) 67,
+                    if (_rightChannelAudioExists) 68,
+                  },
                 ),
               ),
             ),
@@ -1715,8 +1720,10 @@ class _MyHomePageState extends State<MyHomePage> {
         _scheduleFinishRecordAudio();
       }),
       17 => _buttonItem(_strings.playRecord, () {
-        _playAudio(_recordAudioName, _strings.recording);
-      }, enabled: _recordAudioExists),
+        if (_recordPlaybackName case final String name) {
+          _playAudio(name, _strings.recording);
+        }
+      }, enabled: _recordPlaybackName != null),
       18 => _buttonItem(_strings.getRecordingName, provider.getFileName),
       19 => _buttonItem(_strings.getRecordingStream, provider.getTimeOnlyRecording),
       20 => _buttonItem(_strings.getBattery, provider.getCBC),
@@ -1749,8 +1756,10 @@ class _MyHomePageState extends State<MyHomePage> {
         }
       }),
       33 => _buttonItem(_strings.playTransfer, () {
-        _playAudio(_transferAudioName, _strings.transferAudio);
-      }, enabled: _transferAudioExists),
+        if (_transferPlaybackName case final String name) {
+          _playAudio(name, _strings.transferAudio);
+        }
+      }, enabled: _transferPlaybackName != null),
       34 => _buttonItem(_strings.stopPlayback, _audioPlayer.stop),
       35 => _buttonItem(_strings.returnStart, provider.startBtnBackRecord),
       36 => _buttonItem(_strings.returnPause, () {}),
@@ -1758,7 +1767,7 @@ class _MyHomePageState extends State<MyHomePage> {
       38 => _buttonItem(_strings.returnStop, () {}),
       39 => _buttonItem(_strings.openWifi, provider.openWiFi),
       40 =>
-        [201, 202].contains(provider.deviceType)
+        [185, 201, 202].contains(provider.deviceType)
             ? _buttonItem(_strings.passwordConnect, _showWifiPasswordConnectDialog)
             : _buttonItem(
                 _strings.connectWifi(provider.wifiName),
@@ -1844,19 +1853,6 @@ class _MyHomePageState extends State<MyHomePage> {
         _strings.playRightChannel,
         () => _playAudio(_rightChannelAudioName, _strings.rightChannel),
         enabled: _rightChannelAudioExists,
-      ),
-      69 => _buttonItem(
-        _strings.playStereoAudio,
-        () => _playAudio(_stereoAudioName, _strings.stereoAudio),
-        enabled: _stereoAudioExists,
-      ),
-      70 => _buttonItem(
-        _strings.playProcessedMonoAudio,
-        () => _playAudio(
-          _processedMonoAudioName,
-          _useOggStorage ? _strings.processedMonoOggAudio : _strings.processedMonoAudio,
-        ),
-        enabled: _processedMonoAudioExists,
       ),
       71 => _buttonItem(
         _strings.resumeTransfer,

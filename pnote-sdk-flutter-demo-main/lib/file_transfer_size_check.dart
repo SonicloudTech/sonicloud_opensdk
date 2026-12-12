@@ -1,4 +1,4 @@
-/// 原始传输字节数校验，不包含 WAV/Ogg 容器或解码后的 PCM 数据。
+/// 按设备源文件的字节数校验传输。
 class FileTransferSizeCheck {
   const FileTransferSizeCheck({
     required this.fileName,

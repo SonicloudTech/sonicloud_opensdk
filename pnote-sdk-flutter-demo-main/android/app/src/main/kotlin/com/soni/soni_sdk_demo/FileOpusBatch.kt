@@ -1,20 +1,18 @@
 package com.soni.soni_sdk_demo
 
-internal class StereoFileAudioBatch {
+internal class FileOpusBatch {
     companion object {
-        const val PACKET_BYTES = 80
         private const val PACKETS_PER_BATCH = 10
     }
 
-    private val data = ByteArray(PACKET_BYTES * PACKETS_PER_BATCH)
-    private var size = 0
+    private val packets = ArrayList<ByteArray>(PACKETS_PER_BATCH)
     private var fileName: String? = null
     private var pendingStopName: String? = null
     private var pendingStopIsCurrent = false
 
     fun start(name: String) {
         fileName = name
-        size = 0
+        packets.clear()
         pendingStopIsCurrent = false
     }
 
@@ -23,16 +21,15 @@ internal class StereoFileAudioBatch {
         pendingStopIsCurrent = fileName == name
     }
 
-    fun add(packet: ByteArray): ByteArray? {
-        if (fileName == null || packet.size != PACKET_BYTES) return null
-        packet.copyInto(data, size)
-        size += packet.size
-        if (size < data.size) return null
-        size = 0
-        return data.copyOf()
+    fun add(packet: ByteArray): List<ByteArray>? {
+        if (fileName == null || packet.isEmpty()) return null
+        packets.add(packet.copyOf())
+        return if (packets.size == PACKETS_PER_BATCH) takePackets() else null
     }
 
-    fun finish(name: String?, status: Int, success: Boolean): ByteArray? {
+    private fun takePackets(): List<ByteArray> = packets.toList().also { packets.clear() }
+
+    fun finish(name: String?, status: Int, success: Boolean): List<ByteArray>? {
         if ((status == 3 || status == 5) && pendingStopName != null &&
             (name == null || name == pendingStopName)) {
             val stopIsCurrent = pendingStopIsCurrent
@@ -43,19 +40,19 @@ internal class StereoFileAudioBatch {
         if (fileName == null || (name != null && name != fileName)) return null
         if (status == 5 && !success) return null
 
-        val tail = if (size > 0 && (status == 0 || status == 3 || status == 5)) {
-            data.copyOf(size)
+        val tail = if (packets.isNotEmpty() && (status == 0 || status == 3 || status == 5)) {
+            takePackets()
         } else {
             null
         }
         fileName = null
-        size = 0
+        packets.clear()
         return tail
     }
 
     fun clear() {
         fileName = null
-        size = 0
+        packets.clear()
         pendingStopName = null
         pendingStopIsCurrent = false
     }

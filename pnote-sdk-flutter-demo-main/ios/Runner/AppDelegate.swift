@@ -5,8 +5,8 @@ import Darwin
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
     private var fileShareResult: FlutterResult?
-    private let stereoFileAudioBatch = StereoFileAudioBatch()
-    private let stereoFileAudioLock = NSLock()
+    private let fileOpusBatch = FileOpusBatch()
+    private let fileOpusLock = NSLock()
 
     override func application(
         _ application: UIApplication,
@@ -88,7 +88,7 @@ import Darwin
                 PNode.shared().setWifiPassword(password)
                 result(nil)
             case "close"://断开链接
-                self.stereoFileAudioLock.withLock { self.stereoFileAudioBatch.clear() }
+                self.fileOpusLock.withLock { self.fileOpusBatch.clear() }
                 PNode.shared().closeConnect()
                 result(nil)
             case "startRecord"://开始录音
@@ -141,7 +141,7 @@ import Darwin
             case "startGetFile"://传输文件
                 if let args = call.arguments as? [String: Any],let fileName = args["fileName"] as? String {
                     let offset = args["offset"] as? Int ?? 0
-                    self.stereoFileAudioLock.withLock { self.stereoFileAudioBatch.start(fileName) }
+                    self.fileOpusLock.withLock { self.fileOpusBatch.start(fileName) }
                     PNode.shared().startGetFile(fileName, String(offset))
                 } else {
                     print("文件名为空")
@@ -151,7 +151,7 @@ import Darwin
             case "stopGetFile"://停止传输
                 if let args = call.arguments as? [String: Any], let fileName = args["fileName"] as? String {
                     print("Received message from Flutter: \(fileName)")
-                    self.stereoFileAudioLock.withLock { self.stereoFileAudioBatch.requestStop(fileName) }
+                    self.fileOpusLock.withLock { self.fileOpusBatch.requestStop(fileName) }
                     PNode.shared().stopGetFile(fileName)
                 } else {
                     print("文件名为空")
@@ -213,7 +213,7 @@ import Darwin
                    let end = args["end"] as? String {
                     print("startGetFileByFrom，fileName \(fileName) isNew \(end)")
                     
-                    self.stereoFileAudioLock.withLock { self.stereoFileAudioBatch.start(fileName) }
+                    self.fileOpusLock.withLock { self.fileOpusBatch.start(fileName) }
                     PNode.shared().startGetFileByFrom(toEnd: fileName, "0", end)
                 } else {
                     print("参数错误，fileName 或 end 缺失")
@@ -440,9 +440,9 @@ extension AppDelegate: WindBleDelegate {
            let statusText = file["record_file_state"] as? String,
            let status = Int(statusText), (0...3).contains(status) || status == 5 {
             let name = (file["name"] as? String).flatMap { $0.isEmpty ? nil : $0 }
-            stereoFileAudioLock.withLock {
-                if let tail = stereoFileAudioBatch.finish(name: name, status: status, success: event["state"] as? String == "0") {
-                    sendStereoFileBatch(tail)
+            fileOpusLock.withLock {
+                if let tail = fileOpusBatch.finish(name: name, status: status, success: event["state"] as? String == "0") {
+                    sendOpusPackets(source: "file", packets: tail)
                 }
                 sendDeviceEvent(data)
             }
@@ -468,18 +468,18 @@ extension AppDelegate: WindBleDelegate {
 
     func deviceStereoAudioData(_ type: PNoteStereoAudioType, sourceType: PNoteAudioSource, data: Data) {
         switch type {
-        case .mixedMono:
-            sendStereoAudio(channel: 4, source: sourceType, data: data)
-        case .originalStereo:
-            if sourceType == .file {
-                stereoFileAudioLock.withLock {
-                    if let batch = stereoFileAudioBatch.append(data) {
-                        sendStereoFileBatch(batch)
-                    }
+        case .realtimeLeftChannel:
+            guard sourceType == .realtime, !data.isEmpty else { return }
+            sendOpusPackets(source: "record", packets: [data])
+        case .offlineLeftChannel:
+            guard sourceType == .file else { return }
+            fileOpusLock.withLock {
+                if let batch = fileOpusBatch.append(data) {
+                    sendOpusPackets(source: "file", packets: batch)
                 }
-            } else {
-                sendStereoAudio(channel: 2, source: sourceType, data: data)
             }
+        case .fileLeftChannel, .fileRightChannel:
+            return
         case .rightVADResult:
             guard sourceType == .realtime, data.count == 1,
                   let value = data.first, let vad = PNoteAudioVADResult(rawValue: value) else { return }
@@ -504,12 +504,10 @@ extension AppDelegate: WindBleDelegate {
         }
     }
 
-    private func sendStereoFileBatch(_ data: Data) {
+    private func sendOpusPackets(source: String, packets: [Data]) {
         sendDeviceEvent([
-            "audioType": "file",
-            "audioChannel": 2,
-            "audioPacketSize": StereoFileAudioBatch.packetBytes,
-            "audio": FlutterStandardTypedData(bytes: data),
+            "audioType": source,
+            "audioPackets": packets.map { FlutterStandardTypedData(bytes: $0) },
         ])
     }
 
@@ -542,24 +540,23 @@ extension AppDelegate: FlutterStreamHandler {
     }
     
     func onCancel(withArguments arguments: Any?) -> FlutterError? {
-        stereoFileAudioLock.withLock { stereoFileAudioBatch.clear() }
+        fileOpusLock.withLock { fileOpusBatch.clear() }
         eventSink = nil
         return nil
     }
 }
 
-final class StereoFileAudioBatch {
-    static let packetBytes = 80
-    private static let batchBytes = packetBytes * 10
+final class FileOpusBatch {
+    private static let packetsPerBatch = 10
 
-    private var data = Data()
+    private var packets: [Data] = []
     private var fileName: String?
     private var pendingStopName: String?
     private var pendingStopIsCurrent = false
 
     func start(_ name: String) {
         fileName = name
-        data.removeAll(keepingCapacity: true)
+        packets.removeAll(keepingCapacity: true)
         pendingStopIsCurrent = false
     }
 
@@ -568,16 +565,16 @@ final class StereoFileAudioBatch {
         pendingStopIsCurrent = fileName == name
     }
 
-    func append(_ packet: Data) -> Data? {
-        guard fileName != nil, packet.count == Self.packetBytes else { return nil }
-        data.append(packet)
-        guard data.count == Self.batchBytes else { return nil }
-        let batch = data
-        data.removeAll(keepingCapacity: true)
+    func append(_ packet: Data) -> [Data]? {
+        guard fileName != nil, !packet.isEmpty else { return nil }
+        packets.append(packet)
+        guard packets.count == Self.packetsPerBatch else { return nil }
+        let batch = packets
+        packets.removeAll(keepingCapacity: true)
         return batch
     }
 
-    func finish(name: String?, status: Int, success: Bool) -> Data? {
+    func finish(name: String?, status: Int, success: Bool) -> [Data]? {
         if (status == 3 || status == 5), let pendingStopName, name == nil || name == pendingStopName {
             let stopIsCurrent = pendingStopIsCurrent
             self.pendingStopName = nil
@@ -586,15 +583,15 @@ final class StereoFileAudioBatch {
         }
         guard let fileName, name == nil || name == fileName, status != 5 || success else { return nil }
 
-        let tail = !data.isEmpty && (status == 0 || status == 3 || status == 5) ? data : nil
+        let tail = !packets.isEmpty && (status == 0 || status == 3 || status == 5) ? packets : nil
         self.fileName = nil
-        data.removeAll(keepingCapacity: true)
+        packets.removeAll(keepingCapacity: true)
         return tail
     }
 
     func clear() {
         fileName = nil
-        data.removeAll(keepingCapacity: true)
+        packets.removeAll(keepingCapacity: true)
         pendingStopName = nil
         pendingStopIsCurrent = false
     }

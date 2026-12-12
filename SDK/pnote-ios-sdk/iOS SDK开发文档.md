@@ -1,14 +1,18 @@
-# SDK开发文档
+# iOS SDK 开发文档
 
-接口说明于 2026-11-27 更新，补充双声道音频回调、右声道人声检测和 L09 贴合模式回复。
+本文介绍 App 如何集成 iOS SDK、调用公开接口并处理回调。JSON 回调使用 `cmd` 区分事件，`state` 表示本次回调是否正常，具体操作结果以 `data` 中的结果字段为准。
 
-## 一、集成SDK
+[English SDK guide](iOS-SDK-Guide.en.md) · [Demo README](../../pnote-sdk-flutter-demo-main/README.md)
 
-###1.引入libPNote.a到项目
+## 一、集成 SDK
 
-启用右声道人声检测（VAD）时，宿主 App 必须在 Xcode 的 App Target → **General → Frameworks, Libraries, and Embedded Content** 中将随附的 `SileroVAD.xcframework.zip` 解压后添加整个 `SileroVAD.xcframework`，并设为 **Embed & Sign**。参见 [SileroVAD 链接说明](ios/Runner/sonilib/SileroVAD链接说明.md)。
+在 Xcode 的 App Target 中链接 [`libPNote.a`](libPNote.a)，并在 Objective-C 源文件或 Swift 桥接头文件中导入 [`PNode.h`](PNode.h)。
 
-## 二、SDK初始化
+启用右声道人声检测（VAD）时，将完整的 `SileroVAD.xcframework` 加入 App Target 并设为 **Embed & Sign**。 [SileroVAD 链接说明](SileroVAD链接说明.md)
+
+## 二、SDK 初始化
+
+实现 `WindBleDelegate`，在调用其他 SDK 接口前，将代理对象设置给 `[PNode Shared].delegate`。SDK 对代理使用弱引用，App 需保持代理对象存活。
 
 ```objc
 @protocol WindBleDelegate <NSObject>
@@ -23,87 +27,57 @@
 @end
 ```
 
-`sourceType` 为 `0` 时表示实时录音，为 `1` 时表示离线文件传输。单声道设备继续通过 `deviceRecordData:` 和 `deviceFileData:` 返回数据。
+`sourceType` 为 `0` 时表示实时录音，为 `1` 时表示离线文件传输。常规单声道音频通过 `deviceRecordData:` 和 `deviceFileData:` 返回数据。
 
 | `deviceStereoAudioData` 的 `type` | 来源 | `data` |
 | --- | --- | --- |
-| `0`（`PNoteStereoAudioMixedMono`） | 实时录音 | 一帧 20 ms 的裸单声道 Opus，长度可变 |
-| `1`（`PNoteStereoAudioOriginalStereo`） | 离线文件 | 完整的 80 字节原始双声道 Opus 包 |
+| `0`（`PNoteStereoAudioRealtimeLeftChannel`） | 实时录音 | 左声道，每次返回一个可变长度的 48 kHz、20 ms 裸单声道 Opus 包 |
+| `1`（`PNoteStereoAudioOfflineLeftChannel`） | BLE 或 Wi-Fi 离线文件 | 左声道，格式与实时左声道相同 |
 | `2`（`PNoteStereoAudioRightVADResult`） | 实时录音 | 单字节右声道人声检测结果，`0` 无人声、`1` 有人声、`2` 检测不可用。结果在主线程回调。 |
 
-`deviceStereoChannelDebugData` 每帧先返回左声道（`channel=0`），再返回右声道（`channel=1`）。每次回调传入一个可变长度的 20 ms 裸单声道 Opus 包。
+离线续传的 `offset` 按原始录音文件的字节位置计算。未实现 `deviceStereoAudioData:sourceType:data:` 时，左声道实时音频和文件音频分别通过 `deviceRecordData:` 和 `deviceFileData:` 返回。
 
-### L09 贴合模式
+`deviceStereoChannelDebugData` 返回实时左声道（`channel=0`）。每次回调传入一个可变长度的 20 ms 裸单声道 Opus 包。
 
-已连接的 L09 上报贴合模式时，SDK 自动回复成功，并通过 `deviceDataEvent:` 上报 `cmd=104`。`data.mode` 为字符串 `"0"` 或 `"1"`。
+## 三、接口与回调
 
-```objc
-// 手动回复，0 表示成功，1 表示失败。
-- (void)replyPhoneAttachment:(int)code;
+### 1、扫描与连接
+
+| 操作 | SDK 接口 | 结果 |
+| --- | --- | --- |
+| 开始扫描 | `startSearch` | `cmd="1"` |
+| 停止扫描 | `stopSearch` | |
+| 连接设备 | `connectDeviceAndAddress::` | `cmd="2"` |
+| 查询连接状态 | `isDeviceConnected` | 同步返回 `BOOL` |
+| 断开连接 | `closeConnect` | `cmd="2"` |
+
+扫描与连接事件通过 `deviceDataEvent:` 返回。收到扫描事件后，将 `data.name` 和 `data.address` 原样传给连接接口。`data.productType` 是 SDK 返回的产品类型字符串。
+
+```json
+{
+  "cmd": "1",
+  "state": "0",
+  "data": {
+    "name": "Soni Recorder",
+    "address": "00:11:22:33:44:55",
+    "productType": "<SDK 返回值>"
+  }
+}
 ```
 
-## 三.方法说明
+连接事件返回设备的 `name`、`address` 和 `connect_state`。在 `data.connect_state` 中，`"1"` 表示已连接，`"0"` 表示已断开。设备关机等原因导致连接中断时，SDK 也会上报断开事件。
 
-### 1、搜索、连接
-
-    /// 开始搜索
-    -(void)startSearch;
-    
-    结果在onDeviceDataEvent接口返回，搜索json交互：
-    格式：
-    {
-      "cmd":"cmd",
-      "state":"state",
-      "data":
-      {
-        "name":"name",
-        "address":"address",
-        "productType":"productType",
-    
-      }
-    }
-    说明：
-    名称    描述
-    cmd    标记：1
-    state    标记：0 表示正常，非0表示异常
-    name    蓝牙名称
-    address    蓝牙地址
-    productType    产品类型
-    
-    
-    /// 停止搜索
-    -(void)stopSearch;
-    
-    ///是否连接设备
-    - (BOOL)isDeviceConnected;
-    
-    /// 连接设备 参数：设备名称  设备mac地址
-    - (void)connectDeviceAndAddress:(NSString *)deviceName :(NSString *)address;
-    
-    /// 断开连接
-    -(void)closeConnect;
-    
-    结果在onDeviceDataEvent接口返回，连接与断开连接的json交互：
-    格式：
-    {
-      "cmd":"cmd",
-      "state":"state",
-      "data":
-      {
-        "connect_state":"connect_state",
-        "name":"name",
-        "address":"address"
-      }
-    }
-    说明：
-    名称    描述
-    cmd    标记：2
-    state    标记：0 表示正常，非0表示异常
-    connect_state    1表示连接成功，0表示连接断开
-    name    蓝牙名称
-    address    蓝牙地址
-    
-    注：如果设备端关机等情况断开连接，SDK也会主动上报断开连接的数据；
+```json
+{
+  "cmd": "2",
+  "state": "0",
+  "data": {
+    "name": "Soni Recorder",
+    "address": "00:11:22:33:44:55",
+    "connect_state": "1"
+  }
+}
+```
 
 #### AuthKey 认证
 
@@ -114,9 +88,9 @@
 -(void)authkeyConnect:(NSString *)authkey;
 ```
 
-`authkey` 为 64 位十六进制字符，对应 32 字节密钥；允许大小写十六进制字符、可选的 `0x` / `0X` 前缀和首尾空白。前缀不计入 64 位长度，传入字符串即可，由 SDK 校验并转换为字节。
+`authkey` 为 64 位十六进制字符，对应 32 字节密钥；允许大小写十六进制字符、可选的 `0x` / `0X` 前缀和首尾空白。前缀不计入 64 位长度，传入字符串即可，由 SDK 校验。
 
-iOS SDK 对无效参数不发送认证指令，因此不能等待这类输入产生设备结果回调。
+iOS SDK 拒绝无效参数，此时不会产生结果回调。
 
 结果通过 `deviceDataEvent:(NSString *)data` 异步返回：
 
@@ -136,7 +110,7 @@ iOS SDK 对无效参数不发送认证指令，因此不能等待这类输入产
 }
 ```
 
-`state` 是回调状态；`authkey_state` 为设备返回的操作结果 Code，以十进制字符串上报。SDK 透传设备 Code，具体含义以设备固件协议为准，不能仅凭 `state=0` 判断认证成功。
+`authkey_state` 是十进制结果字符串，`"0"` 表示认证成功，`"1"` 表示认证失败。App 应检查该字段确认结果。
 
 调用示例：
 
@@ -171,7 +145,7 @@ NSString *authkey = @"00112233445566778899aabbccddeeff00112233445566778899aabbcc
 | resetAuthkey: | 32 | authkey_state | 修改设备 AuthKey |
 | unbondAuthkey | 33 | authkey_state | 解绑并恢复出厂默认 AuthKey |
 
-回调结构与 `cmd=31` 相同，仅 `cmd` 不同。`authkey_state` 为设备返回的操作结果 Code，以十进制字符串上报，具体含义以设备固件协议为准；不能仅凭顶层 `state=0` 判断修改或解绑成功。
+三个 AuthKey 回调使用同一 JSON 结构。`data.authkey_state` 为十进制字符串，`"0"` 表示对应操作成功，`"1"` 表示失败。App 应检查该字段确认结果。
 
 设备确认操作成功后，修改或重置将在下一次蓝牙连接时生效。下次连接后，修改过的设备使用新 AuthKey 认证，重置过的设备使用出厂默认 AuthKey 认证。
 
@@ -234,7 +208,7 @@ Demo 的“重置”按钮通过 Flutter `resetDevice()` 调用原生 `resetDevi
     /// 获取录音笔录音状态
     -(void)getRecordState;
     
-    结果在onDeviceDataEvent接口返回，json格式：
+    结果在deviceDataEvent: 回调返回，json格式：
     {
       "cmd":"cmd",
       "state":"state",
@@ -253,7 +227,7 @@ Demo 的“重置”按钮通过 Flutter `resetDevice()` 调用原生 `resetDevi
     /// 获取录音笔正在录音中时候的录音文件名称
     -(void)getFileNameOnlyRecording;
     
-    结果在onDeviceDataEvent接口返回，json格式：
+    结果在deviceDataEvent: 回调返回，json格式：
     {
       "cmd":"cmd",
       "state":"state",
@@ -272,7 +246,7 @@ Demo 的“重置”按钮通过 Flutter `resetDevice()` 调用原生 `resetDevi
     ///获取当前录音时长，当录音笔设备是在录音状态的时候
     -(void)getTimeOnlyRecording;
     
-    结果在onDeviceDataEvent接口返回，json格式：
+    结果在deviceDataEvent: 回调返回，json格式：
     {
       "cmd":"cmd",
       "state":"state",
@@ -293,13 +267,13 @@ Demo 的“重置”按钮通过 Flutter `resetDevice()` 调用原生 `resetDevi
     /// 启动录音
     -(void)startRecord;
     
-    /// L09 启动录音并选择麦克风
+    /// 支持麦克风选择时，指定麦克风并开始录音
     -(void)startRecord:(NSInteger)boneMic;
     
     参数 boneMic：
     0：关闭骨麦，开启数字麦。
     1：开启骨麦，关闭数字麦。
-    其他值无效，不发送录音指令。
+    其他值无效，SDK 会拒绝调用。
     
     调用示例（Objective-C）：
     [[PNode Shared] startRecord:0]; // 使用数字麦开始录音
@@ -309,8 +283,6 @@ Demo 的“重置”按钮通过 Flutter `resetDevice()` 调用原生 `resetDevi
     PNode.shared().startRecord(0) // 使用数字麦开始录音
     PNode.shared().startRecord(1) // 使用骨麦开始录音，与上一行二选一调用
     
-    Demo 在“开始录音”按钮后提供“L09录音”按钮，点击弹出麦克风选项。
-    选择“数字麦（关闭骨麦）”传入 0，选择“骨麦（关闭数字麦）”传入 1，选中后开始录音；取消不发送指令。
     原无参数 startRecord 接口保留；带参数接口的录音状态和实时音频回调沿用下方说明。
     
     /// 暂停录音
@@ -322,7 +294,7 @@ Demo 的“重置”按钮通过 Flutter `resetDevice()` 调用原生 `resetDevi
     /// 停止录音
     -(void)stopRecord;
     
-    结果在onDeviceDataEvent接口返回，录音json交互：
+    结果在deviceDataEvent: 回调返回，录音json交互：
     格式：
     {
       "cmd":"cmd",
@@ -340,7 +312,7 @@ Demo 的“重置”按钮通过 Flutter `resetDevice()` 调用原生 `resetDevi
     record_state    0表示没有在录音或者停止录音，1表示正在录音， 2 暂停
     fileName  文件名
     
-    录音数据在onDeviceRecordData接口返回，数据是opus格式，16k，单声道，40字节一帧；
+    常规单声道实时音频通过 deviceRecordData: 返回，格式为 16 kHz Opus，每帧 40 字节。
     
     ** 由录音笔点击按键发起
     
@@ -383,6 +355,14 @@ Demo 的“重置”按钮通过 Flutter `resetDevice()` 调用原生 `resetDevi
     当app收到event为5的时候，表示录音笔请求暂停录音，app做完成UI及逻辑处理后，调用pauseBtnBackRecord函数，录音笔进入暂停录音操作；
     当app收到event为7的时候，表示录音笔请求继续录音，app做完成UI及逻辑处理后，调用continueBtnBackRecord函数，录音笔进入继续录音操作；
 
+#### 手机贴合状态
+
+支持手机贴合检测时，SDK 通过 `deviceDataEvent:` 上报 `cmd="104"`。`data.mode` 为字符串，`"0"` 表示未贴合手机，`"1"` 表示已贴合手机。
+
+```json
+{"cmd":"104","state":"0","data":{"mode":"1"}}
+```
+
 ### 3、文件操作
 
     /// 获取文件列表
@@ -418,7 +398,7 @@ Demo 的“重置”按钮通过 Flutter `resetDevice()` 调用原生 `resetDevi
 
    -(void)startGetFileByFromToEnd:(NSString *)fileName : (NSString*) offset :(NSString*) end ;
 
-    文件传输数据，结果在onDeviceDataEvent接口返回，json格式：
+    文件传输数据，结果在deviceDataEvent: 回调返回，json格式：
     {
       "cmd":"cmd",
       "state":"state",
@@ -445,7 +425,7 @@ Demo 的“重置”按钮通过 Flutter `resetDevice()` 调用原生 `resetDevi
     ///删除全部录音文件
     -(void)delAllFileData;
     
-    结果在onDeviceDataEvent接口返回，删除单个和删除全部文件json格式：
+    结果在deviceDataEvent: 回调返回，删除单个和删除全部文件json格式：
     {
       "cmd":"cmd",
       "state":"state",
@@ -459,32 +439,6 @@ Demo 的“重置”按钮通过 Flutter `resetDevice()` 调用原生 `resetDevi
     cmd    标记：14
     state    标记：0 表示正常，非0表示异常
     delete_state    0：成功； 1：失败；
-
-#### 设置离线文件传输间隔
-
-```objective-c
-/// 设置离线文件传输间隔，单位：毫秒
--(void)sendFileTimeInterval:(uint8_t)interval;
-
-// 示例：设置为 20 毫秒
-[[PNode Shared] sendFileTimeInterval:20];
-```
-
-在蓝牙连接后调用，用于调整设备发送离线文件数据的间隔。Demo 限制输入为 `13–255` 毫秒；直接集成 SDK 时也应先在 App 侧校验范围，再转换为 `uint8_t` / Swift `UInt8`，避免超范围转换。
-
-结果通过 `deviceDataEvent:(NSString *)data` 异步返回：
-
-```json
-{
-  "cmd": "100",
-  "state": "0",
-  "data": {
-    "offline_transfer_interval_state": "0"
-  }
-}
-```
-
-`offline_transfer_interval_state`：`0` 表示设置成功，`1` 表示设置失败。方法返回仅表示调用已完成，需等待设备回调确认设置结果。
 
 ### 4、WIFI操作管理（建议使用快速连接设备 Wi-Fi）
 
@@ -513,7 +467,7 @@ Demo 的“重置”按钮通过 Flutter `resetDevice()` 调用原生 `resetDevi
     -(void) disconnectDeviceWiFi();
     操作成功后，会在cmd 12的接口返回WiFi状态：2表示WiFi连接成功，3表示WiFi断开连接的
     
-    结果在onDeviceDataEvent接口返回，格式：
+    结果在deviceDataEvent: 回调返回，格式：
     {
         "cmd":"cmd",
         "state":"state",
@@ -563,7 +517,7 @@ Demo 的“重置”按钮通过 Flutter `resetDevice()` 调用原生 `resetDevi
 -(void)setWifiPassword:(NSString *)password;
 ```
 
-`password` 为 8-16 个字符。调用前保持蓝牙连接；热点已经开启时，新密码在下次开启热点时生效。iOS SDK 对无效密码不发送设置指令。
+`password` 为 8-16 个字符。调用前保持蓝牙连接；热点已经开启时，新密码在下次开启热点时生效。iOS SDK 拒绝无效密码，此时不会产生结果回调。
 
 结果通过 `deviceDataEvent:(NSString *)data` 返回：
 
@@ -577,7 +531,7 @@ Demo 的“重置”按钮通过 Flutter `resetDevice()` 调用原生 `resetDevi
 }
 ```
 
-`wifi_password_state` 为设备返回的操作结果 Code，以十进制字符串上报，具体含义以设备固件协议为准；`state=0` 不等同于密码设置成功。收到设备结果并确认成功后，下次连接热点时使用新密码。
+`wifi_password_state` 是十进制结果字符串，`"0"` 表示设置成功，`"1"` 表示失败。收到成功回调后，新密码在下次开启热点时生效。
 
 此接口修改的是设备自身热点密码；下方直传 Wi-Fi 接口的 `password` 是设备连接外部网络时使用的密码。
 
@@ -638,168 +592,42 @@ Demo 的“重置”按钮通过 Flutter `resetDevice()` 调用原生 `resetDevi
 
 `ssid` 为当前直传 Wi-Fi 名称，`status` 为连接状态（`0` 表示成功，`1` 表示失败），此字段仅用于 `cmd=30`。设置参数成功后，可调用查询接口确认设备的直传网络状态。
 
-### 5、OTA部分
+### 5、固件升级
 
-    ///获取版本号code
-    -(void) getDeviceVersionCode();
-    结果在onDeviceDataEvent接口返回，格式：
-    {
-      "cmd":"cmd",
-      "state":"state",
-      "data":
-      {
-        "versionCode":"versionCode"
-      }
-    }
-    说明：
-    名称    描述
-    cmd    标记：18
-    state    标记：0 表示正常，非0表示异常
-    versionCode    版本code，字符串类似0001这样，主要用于判断比较版本
-    
-    //请求进入升级模式
-    -(void) requestDeviceGotoOtaMode();
-    结果在onDeviceDataEvent接口返回，格式：
-    {
-      "cmd":"cmd",
-      "state":"state",
-      "data":
-      {
-          "prepareState":"prepareState"
-      }
-    }
-    说明：
-    名称    描述
-    cmd    标记：19
-    state    标记：0 表示正常，非0表示异常
-    prepareState    返回状态，0 和 3 表示可以进入升级状态，
-    1 表示不能进入升级状态，主要原因是可能是SD卡或者内存不足；
-    2 表示WiFi的TCP/IP未连接，升级模式需要在WiFi连接的状态下才能进行升级；
-    
-    //发送升级文件数据
-    -(void) sendOtaFile(byte[] data);
-    
-    把整个update.ufw文件的数据一次性传递给SDK，由SDK来做分包发送；SDK会返回发送的数据进度
-    
-    结果在onDeviceDataEvent接口返回，格式：
-    {
-      "cmd":"cmd",
-      "state":"state",
-      "data":
-      {
-        "progress":"progress",
-        "total":"total"
-    
-      }
-    }
-    说明：
-    名称    描述
-    cmd    标记：20
-    state    标记：0 表示正常，非0表示异常
-    progress    当前进度字节；
-    total    总字节数
-    
-    当设备接收完成文件后设备会进入自动升级流程，结果会在下面json返回：
-    格式：
-    {
-      "cmd":"cmd",
-      "state":"state",
-      "data":
-      {
-        "receiveState":" receiveState"
-      }
-    }
-    说明：
-    名称    描述
-    cmd    标记：21
-    state    标记：0 表示正常，非0表示异常
-    receiveState  0：文件接收完成，准备重启（重启表示不代表升级成功，需要重启完成后建议连接完成蓝牙后获取一次版本code进行比较是否一致
-    1：文件接收错误，升级失败；如果WiFi连接或者蓝牙连接断开的时候，设备端会直接退出升级模式；
-    
-    OTA升级流程，目前这边的升级流程，供参考：
-    判断电池电量是否大于 20%
-    否 → 提示 “电池电量不足，不能升级” → 流程结束
-    是 → 进入下一步
-    判断是否连接设备 WiFi
-    否 → 提示 “需要先连接设备 WiFi” → 流程结束
-    是 → 进入下一步
-    APP 调用getDeviceVersionCode获取设备版本 code
-    对比 APP 版本 code 和设备版本 code
-    APP 版本 code ≤ 设备版本 code → 提示 “无需升级，版本已是最新” → 流程结束
-    APP 版本 code > 设备版本 code → 进入下一步
-    APP 调用requestDeviceGotoOtaMode让设备进入升级模式
-    接收设备回复码
-    回复 1 → 提示 “不能进入升级状态（SD 卡 / 内存不足）” → 流程结束
-    回复 2 → 提示 “WiFi 的 TCP/IP 未连接，需确保 WiFi 连接” → 流程结束
-    回复 0 或 3 → 设备正常进入升级模式，进入下一步
-    APP 通过sendotaFile函数一次性传输升级数据给 SDK
-    监控升级过程中 WiFi / 蓝牙连接状态
-    连接断开 → 设备退出升级模式 → 流程结束
-    连接正常 → 接收 SDK / 设备回复结果
-    处理回复结果
-    回复 1 → 提示 “文件接收错误，升级失败” → 流程结束
-    回复 0 → 提示 “文件接收完成，设备准备重启” → 进入下一步
-    设备重启完成后，重新连接蓝牙
-    再次获取设备版本 code 并与 APP 版本 code 对比
-    版本 code 一致 → 提示 “升级成功” → 流程结束
-    版本 code 不一致 → 提示 “升级失败（版本未更新）” → 流程结束
-    
-    //获取BK固件版本号
-    -(void)getBKHDVersion;
-    
-    //下发BK升级固件URL地址
-    -(void)setBKUpgradeHD:(NSString *)url;
-    
-    BK OTA相关结果在onDeviceDataEvent接口返回，格式：
-    {
-      "cmd":"40",
-      "state":"0",
-      "data":
-      {
-        "log":原始蓝牙数据
-      }
-    }
-    
-    说明：
-    名称    描述
-    cmd    标记：41
-    state    标记：0 表示正常，非0表示异常
-    
-    "log":原始蓝牙数据
-    
-    BK OTA升级说明：
-    APP需要提供设备可访问的HTTP或HTTPS固件下载地址，并在HTTP响应头中返回文件长度Content-Length；
-    调用setBK_UPGRADEHD时传入未对完整地址进行URIEncode的URL；如果文件名包含特殊字符，仅对URL路径中的文件名进行编码；
-    调用getBKHDVersion获取当前BK固件版本号；
-    对比版本后调用setBK_UPGRADEHD下发升级地址；
-    通过cmd 40依次处理升级URL设置结果、下载进度和文件校验结果；
-    
-    部分 BK OTA相关结果在onDeviceDataEvent接口返回，格式：
-    {
-      "cmd":"41",
-      "state":"0",
-      "data":
-      {
-        "type":"type",
-        "value":"value"
-      }
-    }
-    说明：
-    名称    描述
-    cmd    标记：41
-    state    标记：0 表示正常，非0表示异常
-    
-    type    
-    01    返回BK固件版本号 
-    08    返回升级URL设置结果，0：成功；1：失败
-    09    返回固件下载进度 0-100
-    0A    返回固件文件校验结果，0：成功；1：失败
+#### 传入固件文件
 
-### 6、其它
+以下是 Demo 使用 Wi-Fi 升级 `.ufw` 固件的流程。结果通过 `deviceDataEvent:` 返回。
+
+1. 确认电量高于 20%，并等待 `cmd="12"` 的 `data.wifi_state="2"`。
+2. 调用 `getDeviceVersionCode`，从 `cmd="18"` 读取 `data.versionCode`（例如 `"0001"`）。目标固件版本高于当前版本时继续。
+3. 调用 `requestDeviceGotoOtaMode` 并等待 `cmd="19"`。`data.prepareState` 为 `"0"` 或 `"3"` 时可以升级，`"1"` 表示设备无法进入升级模式（例如存储空间不足），`"2"` 表示升级所需的连接未建立。
+4. 调用 `sendOtaFile:(NSData *)data`，一次传入完整固件文件。通过 `cmd="20"` 的 `data.progress` 和 `data.total` 读取当前进度和总字节数。传输期间蓝牙或 Wi-Fi 断开时，设备退出升级模式。
+5. 等待 `cmd="21"`。`data.receiveState="0"` 表示文件已接收、设备准备重启，`"1"` 表示文件传输失败。设备重启后重新连接蓝牙，再次查询版本号并与目标版本比较。
+
+#### 传入固件下载地址
+
+调用 `getBKHDVersion` 查询当前版本。需要升级时，通过 `setBKUpgradeHD:(NSString *)url` 传入设备能访问的 HTTP 或 HTTPS 下载地址。下载响应需提供 `Content-Length`。文件名有特殊字符时，对 URL 路径中的文件名部分做百分号编码后传入完整地址。
+
+处理 `cmd="41"` 回调中的 `data.type` 和 `data.value`，这两个字段均为字符串。
+
+| `data.type` | `data.value` 的含义 |
+| --- | --- |
+| `"1"` | 当前固件版本 |
+| `"8"` | 下载地址设置结果，`"0"` 成功，`"1"` 失败 |
+| `"9"` | 下载进度百分比，范围为 0–100 |
+| `"10"` | 固件校验结果，`"0"` 成功，`"1"` 失败 |
+
+```json
+{"cmd":"41","state":"0","data":{"type":"1","value":"1.0.4.4"}}
+```
+
+升级完成后重新查询固件版本，与目标版本比较以确认结果。
+
+### 6、心跳与设备设置
 
 #### 设备心跳
 
-以下接口用于支持心跳协议的杰理设备，调用前需保持蓝牙连接。
+设备支持心跳时可调用以下接口，调用前需保持蓝牙连接。
 
 ```objective-c
 /// 设置设备是否发送心跳：0 关闭，1 开启
@@ -809,14 +637,12 @@ Demo 的“重置”按钮通过 Flutter `resetDevice()` 调用原生 `resetDevi
 -(void)sendBackHeartbeatData;
 ```
 
-`setHeartbeatDataState:` 仅接受 `0` 或 `1`，其他值抛出 `NSInvalidArgumentException`，不发送指令。
+`setHeartbeatDataState:` 仅接受 `0` 或 `1`，其他值抛出 `NSInvalidArgumentException`。
 
-| 交互 | 协议指令 | SDK 回调 cmd | 说明 |
-| --- | --- | --- | --- |
-| 设备发送心跳 | 0x32 | 101 | App 收到后调用 sendBackHeartbeatData 回复 |
-| App 回复心跳 | 0x33 | — | 回复当前心跳，无需等待 cmd=102 |
-| App 设置心跳开关 | 0x34 | — | 调用 setHeartbeatDataState: 下发设置 |
-| 设备回复心跳开关 | 0x35 | 102 | 确认设备心跳开关状态 |
+| SDK 回调 `cmd` | 含义 |
+| --- | --- |
+| `"101"` | 收到设备心跳 |
+| `"102"` | 收到设备心跳开关设置结果 |
 
 心跳通过 `deviceDataEvent:(NSString *)data` 返回：
 
@@ -869,17 +695,17 @@ App 需自行接入心跳回复逻辑；Demo 在 Flutter 的 `RecordPenProvider`
 
 部分回调的 `data` 可能为空对象，App 应兼容字段缺失；此时不能从回调读取设备当前开关值。Demo 会使用当前待确认的设置值，并在 5 秒内未收到应答时显示超时。此超时是 Demo 的等待策略。
 
-Demo 的“设备发送”和“自动回复”分别控制设备心跳开关、App 是否回复心跳；关闭自动回复不会向设备下发关闭心跳指令。连接状态变化时 Demo 将“设备发送”的界面状态重置为开启，该界面初值不代表新收到设备状态回调。
+Demo 的“设备发送”和“自动回复”分别控制设备心跳开关、App 是否回复心跳。连接状态变化时 Demo 将“设备发送”的界面状态重置为开启，该界面初值不代表新收到设备状态回调。
 
 #### 设备信息与设置
 
-    /// 连接成功后同步时间，AuthKey 认证成功后再调用一次。SDK 按设备型号处理时间同步。
+    /// 连接成功后同步时间，AuthKey 认证成功后再调用一次。
     -(void)syncTime;
     
     ///获取电池电量
     -(void)getCBC;
     
-    结果在onDeviceDataEvent接口返回，格式：
+    结果在deviceDataEvent: 回调返回，格式：
     {
       "cmd":"cmd",
       "state":"state",
@@ -916,7 +742,7 @@ Demo 的“设备发送”和“自动回复”分别控制设备心跳开关、
     /// 获取容量大小
     -(void)getDeviceCapacity;
     
-    结果在onDeviceDataEvent接口返回，容量数据返回
+    结果在deviceDataEvent: 回调返回，容量数据返回
     格式：
     {
       "cmd":"cmd",
@@ -936,7 +762,7 @@ Demo 的“设备发送”和“自动回复”分别控制设备心跳开关、
     
     /// 获取当前增益
     -(void)getDeviceGain;
-    结果在onDeviceDataEvent接口返回，格式：
+    结果在deviceDataEvent: 回调返回，格式：
     {
       "cmd":"cmd",
       "state":"state",
@@ -953,7 +779,7 @@ Demo 的“设备发送”和“自动回复”分别控制设备心跳开关、
     
     /// 设置当前增益  参数：gain 值：1：低   2：中   3：高
     -(void)setDeviceGain:(int) gain;
-    结果在onDeviceDataEvent接口返回，格式：
+    结果在deviceDataEvent: 回调返回，格式：
     {
       "cmd":"cmd",
       "state":"state",
@@ -970,7 +796,7 @@ Demo 的“设备发送”和“自动回复”分别控制设备心跳开关、
     
     ///获取版本号
     -(void)getDeviceVersion;
-    结果在onDeviceDataEvent接口返回，格式：
+    结果在deviceDataEvent: 回调返回，格式：
     {
       "cmd":"cmd",
       "state":"state",
@@ -988,7 +814,7 @@ Demo 的“设备发送”和“自动回复”分别控制设备心跳开关、
     
     /// 获取当前设备是否低功耗录音模式，此函数主要是用于长时间续航
     -(void)getDeviceLowPowerRecordMode;
-    结果在onDeviceDataEvent接口返回，格式：
+    结果在deviceDataEvent: 回调返回，格式：
     {
       "cmd":"cmd",
       "state":"state",
@@ -1007,7 +833,7 @@ Demo 的“设备发送”和“自动回复”分别控制设备心跳开关、
     /// 设置当前设备低功耗录音模式  1是进入低功耗，0 是退出低功耗
     -(void)setDeviceLowPowerRecordMode:(int)state;
     
-    结果在onDeviceDataEvent接口返回，格式：
+    结果在deviceDataEvent: 回调返回，格式：
     {
       "cmd":"cmd",
       "state":"state",

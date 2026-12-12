@@ -1,113 +1,86 @@
-# SDK开发文档
+# Android SDK 开发文档
 
-2026-11-26 更新双声道回调和 201 设备手机贴合模式说明。
+本文介绍 App 如何集成 Android SDK、调用公开接口并处理回调。JSON 回调使用 `cmd` 区分事件，`state` 表示本次回调是否正常，具体操作结果以 `data` 中的结果字段为准。
 
-接口说明更新：2026-11-11。本次补充杰理设备心跳接口与回调、离线文件传输间隔设置，以及 AuthKey 修改与解绑说明。
+[English SDK guide](Android-SDK-Guide.en.md) · [Demo README](../../pnote-sdk-flutter-demo-main/README.md)
 
-## 一、集成SDK
+## 一、集成 SDK
 
-###1.复制pnot*.aar到项目的/libs目录下（ *表示具体的版本号）
+将 SDK 的 AAR 文件复制到 App 模块的 `src/main/libs/`，并在模块的 Gradle 配置中添加 AAR 和依赖。
 
-###2.添加依赖 
-    dependencies {
+```groovy
+dependencies {
+    implementation fileTree(dir: 'src/main/libs', include: ['*.aar', '*.jar'])
 
-    implementation fileTree(dir: 'src\\main\\libs', include: ['*.aar', '*.jar'], exclude: [])
-    
-    //SDK 依赖的第三方库
     implementation 'com.polidea.rxandroidble2:rxandroidble:1.17.2'
     implementation 'io.reactivex.rxjava2:rxandroid:2.1.1'
     implementation 'io.reactivex.rxjava2:rxjava:2.2.8'
-    
+
     implementation 'com.squareup.retrofit2:retrofit:2.5.0'
     implementation 'com.squareup.retrofit2:adapter-rxjava2:2.5.0'
     implementation 'com.squareup.retrofit2:converter-gson:2.5.0'
     implementation 'com.squareup.retrofit2:converter-scalars:2.5.0'
-    
+
     implementation "io.reactivex.rxjava3:rxjava:3.1.8"
-    
+
     implementation 'org.greenrobot:eventbus:3.3.1'
     implementation 'org.greenrobot:greendao:3.2.2'
     implementation 'com.koushikdutta.async:androidasync:3.1.0'
-    
-    }
-
-## 二、SDK初始化
-
-/*初始化 
-*Context context 上下文  
-*DeviceDataListener deviceDataListener  数据回调的接口对象
-*/ 
-public static void init(Context context, DeviceDataListener deviceDataListener);
-
-//设备回调的接口，需要实现
-public interface DeviceDataListener {
-    public void onDeviceDataEvent(String data);   /// 设备数据回调
-    public void onDeviceRecordData(byte[] data);  ///设备实时录音数据 opus格式
-    public void onDeviceFileData(byte[] data);   ///设备文件数据 opus格式
 }
+```
 
-## 三.方法说明
+启用右声道人声检测（VAD）时，按说明添加或复用宿主 App 的 ONNX Runtime。 [ONNX Runtime 接入说明](<ONNX Runtime 添加说明.md>)
 
-### 1、搜索、连接
+## 二、SDK 初始化
 
-    /// 开始搜索
-    public static void startSearch();
-    
-    结果在onDeviceDataEvent接口返回，搜索json交互：
-    格式：
-    {
-      "cmd":"cmd",
-      "state":"state",
-      "data":
-      {
-        "name":"name",
-        "address":"address",
-        "productType":"productType",
-    
-      }
-    }
-    说明：
-    名称    描述
-    cmd    标记：1
-    state    标记：0 表示正常，非0表示异常
-    name    蓝牙名称
-    address    蓝牙地址
-    productType    产品类型
-    
-    
-    /// 停止搜索
-    public static void stopSearch();
-    
-    ///是否连接设备
-    public static void isDeviceConnected();
-    
-    /// 连接设备 参数：设备名称  设备mac地址
-    public static void connectDevice(String name, String address);
-    
-    /// 断开连接
-    public static void closeConnect();
-    
-    结果在onDeviceDataEvent接口返回，连接与断开连接的json交互：
-    格式：
-    {
-      "cmd":"cmd",
-      "state":"state",
-      "data":
-      {
-        "connect_state":"connect_state",
-        "name":"name",
-        "address":"address"
-      }
-    }
-    说明：
-    名称    描述
-    cmd    标记：2
-    state    标记：0 表示正常，非0表示异常
-    connect_state    1表示连接成功，0表示连接断开
-    name    蓝牙名称
-    address    蓝牙地址
-    
-    注：如果设备端关机等情况断开连接，SDK也会主动上报断开连接的数据；
+调用 `PNote.init(Context context, DeviceDataListener listener)` 初始化 SDK。`context` 可传 App 或 Activity 的上下文。`PNote` 和 `DeviceDataListener` 位于 `com.wind.pnote.ui`。
+
+| 回调                                                               | 返回内容                  |
+| ---------------------------------------------------------------- | --------------------- |
+| `onDeviceDataEvent(String data)`                                 | JSON 操作结果和设备事件        |
+| `onDeviceRecordData(byte[] data)`                                | 实时录音的 Opus 音频         |
+| `onDeviceFileData(byte[] data)`                                  | 文件传输的 Opus 音频         |
+| `onDeviceStereoAudioData(int type, int sourceType, byte[] data)` | 双声道录音的左声道数据或右声道人声检测结果 |
+
+## 三、接口与回调
+
+### 1、扫描与连接
+
+| 操作     | SDK 接口                                       | 结果        |
+| ------ | -------------------------------------------- | --------- |
+| 开始扫描   | `startSearch()`                              | `cmd="1"` |
+| 停止扫描   | `stopSearch()`                               |           |
+| 连接设备   | `connectDevice(String name, String address)` | `cmd="2"` |
+| 查询连接状态 | `isDeviceConnected()`                        | `cmd="2"` |
+| 断开连接   | `closeConnect()`                             | `cmd="2"` |
+
+扫描与连接事件通过 `onDeviceDataEvent` 返回。收到扫描事件后，将 `data.name` 和 `data.address` 原样传给连接接口。`data.productType` 是 SDK 返回的产品类型字符串。
+
+```json
+{
+  "cmd": "1",
+  "state": "0",
+  "data": {
+    "name": "Soni Recorder",
+    "address": "00:11:22:33:44:55",
+    "productType": "<SDK 返回值>"
+  }
+}
+```
+
+连接事件返回设备的 `name`、`address` 和 `connect_state`。在 `data.connect_state` 中，`"true"` 表示已连接，`"false"` 表示已断开。设备关机等原因导致连接中断时，SDK 也会上报断开事件。
+
+```json
+{
+  "cmd": "2",
+  "state": "0",
+  "data": {
+    "name": "Soni Recorder",
+    "address": "00:11:22:33:44:55",
+    "connect_state": "true"
+  }
+}
+```
 
 #### AuthKey 认证
 
@@ -118,9 +91,9 @@ public interface DeviceDataListener {
 public static void authkeyConnect(String authkey);
 ```
 
-`authkey` 为 64 位十六进制字符，对应 32 字节密钥；允许大小写十六进制字符、可选的 `0x` / `0X` 前缀和首尾空白。前缀不计入 64 位长度，传入字符串即可，由 SDK 校验并转换为字节。
+`authkey` 为 64 位十六进制字符，对应 32 字节密钥；允许大小写十六进制字符、可选的 `0x` / `0X` 前缀和首尾空白。前缀不计入 64 位长度，传入字符串即可，由 SDK 校验。
 
-Android SDK 对无效参数抛出 `IllegalArgumentException`，不发送认证指令。
+Android SDK 对无效参数抛出 `IllegalArgumentException`。
 
 结果通过 `onDeviceDataEvent(String data)` 异步返回：
 
@@ -139,6 +112,8 @@ Android SDK 对无效参数抛出 `IllegalArgumentException`，不发送认证�
   }
 }
 ```
+
+`data.authkey_state` 为十进制字符串，`"0"` 表示认证成功，`"1"` 表示认证失败。
 
 调用示例：
 
@@ -168,12 +143,12 @@ public static void UnbondAuthkey();
 
 方法名区分大小写。结果通过 `onDeviceDataEvent(String data)` 异步返回：
 
-| 方法 | cmd | data 字段 | 功能 |
-| --- | --- | --- | --- |
-| ResetAuthkey | 32 | authkey_state | 修改设备 AuthKey |
-| UnbondAuthkey | 33 | authkey_state | 解绑并恢复出厂默认 AuthKey |
+| 方法            | cmd | data 字段       | 功能                |
+| ------------- | --- | ------------- | ----------------- |
+| ResetAuthkey  | 32  | authkey_state | 修改设备 AuthKey      |
+| UnbondAuthkey | 33  | authkey_state | 解绑并恢复出厂默认 AuthKey |
 
-回调结构与 `cmd=31` 相同，仅 `cmd` 不同。`authkey_state` 为设备返回的操作结果 Code，以十进制字符串上报，具体含义以设备固件协议为准；认证、修改和解绑均不能仅凭顶层 `state=0` 判断成功。
+三个 AuthKey 回调使用同一 JSON 结构。`data.authkey_state` 为十进制字符串，`"0"` 表示对应操作成功，`"1"` 表示失败。App 应检查该字段确认结果。
 
 设备确认操作成功后，修改或重置将在下一次蓝牙连接时生效。下次连接后，修改过的设备使用新 AuthKey 认证，重置过的设备使用出厂默认 AuthKey 认证。
 
@@ -295,20 +270,18 @@ Demo 在“设置设备名”后提供“重置”按钮，Flutter 通过 `reset
     /// 启动录音
     public static void startRecord();
     
-    /// L09 启动录音并选择麦克风
+    /// 支持麦克风选择时，指定麦克风并开始录音
     public static void startRecord(int boneMic);
     
     参数 boneMic：
     0：关闭骨麦，开启数字麦。
     1：开启骨麦，关闭数字麦。
-    其他值会抛出 IllegalArgumentException，不发送录音指令。
+    其他值会抛出 IllegalArgumentException。
     
     调用示例（Java）：
     PNote.startRecord(0); // 使用数字麦开始录音
     PNote.startRecord(1); // 使用骨麦开始录音，与上一行二选一调用
     
-    Demo 在“开始录音”按钮后提供“L09录音”按钮，点击弹出麦克风选项。
-    选择“数字麦（关闭骨麦）”传入 0，选择“骨麦（关闭数字麦）”传入 1，选中后开始录音；取消不发送指令。
     原无参数 startRecord() 接口保留；带参数接口的录音状态和实时音频回调沿用下方说明。
     
     /// 暂停录音
@@ -385,19 +358,19 @@ Demo 在“设置设备名”后提供“重置”按钮，Flutter 通过 `reset
 
 SDK 识别到双声道输入后，通过 `DeviceDataListener.onDeviceStereoAudioData(int type, int sourceType, byte[] data)` 返回数据。`sourceType=0`（`AUDIO_SOURCE_REALTIME`）表示实时录音，`sourceType=1`（`AUDIO_SOURCE_FILE`）表示离线文件传输。
 
-| `type` | `sourceType` | `data`                                                                                        |
-| --- | --- |-----------------------------------------------------------------------------------------------|
-| `0`（`AUDIO_VOICE_MIXED_MONO`） | `0` | 实时处理后的单声道音频。每次返回一个 48 kHz、20 ms 的裸 Opus 包，包长可变。                                               |
-| `1`（`AUDIO_CHANNEL_ORIGINAL_STEREO`） | `1` | 离线文件的原始双声道音频。每次返回解密后、拆分前的完整 80 字节、20 ms 裸 Opus 包，保留设备填充。                                      |
-| `2`（`AUDIO_RIGHT_VAD_RESULT`） | `0` | 实时通话人声检测结果。`data` 为单字节数组，`data[0]` 的 `0` 表示无人声，`1` 表示有人声，`2` 表示检测不可用（例如 Android 7.0 以下或推理失败）。 |
+| `type`                          | `sourceType` | `data`                                                                                        |
+| ------------------------------- | ------------ | --------------------------------------------------------------------------------------------- |
+| `0`（`AUDIO_REALTIME_LEFT_MONO`） | `0`          | 实时录音的左声道。每次返回一个可变长度的 48 kHz、20 ms 裸单声道 Opus 包。                                                |
+| `1`（`AUDIO_FILE_LEFT_MONO`）     | `1`          | BLE 或 Wi-Fi 离线文件的左声道，格式与实时左声道相同。                                                              |
+| `2`（`AUDIO_RIGHT_VAD_RESULT`）   | `0`          | 实时通话人声检测结果。`data` 为单字节数组，`data[0]` 的 `0` 表示无人声，`1` 表示有人声，`2` 表示检测不可用（例如 Android 7.0 以下或推理失败）。 |
 
-离线文件传输从包中间开始时，原始双声道回调从下一个完整包开始。
+离线续传的 `offset` 按原始录音文件的字节位置计算。
 
-左右声道回调 `onDeviceStereoChannelDebugData`。
+构建 SDK 时可通过 `pnote.forwardStereoChannelDebug` 启用 `onDeviceStereoChannelDebugData` 的左右声道调试回调。
 
-#### 201 设备手机贴合模式切换（`cmd=104`）
+#### 手机贴合状态
 
-201 设备主动上报手机贴合模式。SDK 通过 `DeviceDataListener.onDeviceDataEvent(String data)` 返回 JSON，例如已贴合时收到：
+支持手机贴合检测时，SDK 通过 `DeviceDataListener.onDeviceDataEvent(String data)` 返回贴合状态，`cmd` 为 `"104"`，`state="0"` 表示正常回调。以下示例表示已贴合手机。
 
 ```json
 {
@@ -409,14 +382,10 @@ SDK 识别到双声道输入后，通过 `DeviceDataListener.onDeviceStereoAudio
 }
 ```
 
-| `data.mode` | 含义 | SDK 行为 |
-| --- | --- | --- |
-| `"0"` | 未贴合手机 | 关闭实时右声道人声检测，清除待检测音频。 |
-| `"1"` | 已贴合手机 | 开启实时右声道人声检测，每累计 3 秒实时双声道音频后，由 SDK 在后台线程回调一次检测结果。 |
-
-SDK 在当前连接内保存模式，断开连接时关闭检测。SDK 对每条有效模式上报自动回复成功（`0x00`），包括同一模式的重复上报。App 可读取 `data.mode` 同步界面。
-
-实时处理后单声道持续通过 `type=0` 输出。最近一次检测到人声且混音成功时输出混音。检测关闭、首个结果返回前、无人声、检测不可用或混音失败时，输出对应的左声道音频。
+| `data.mode` | 含义    |
+| ----------- | ----- |
+| `"0"`       | 未贴合手机 |
+| `"1"`       | 已贴合手机 |
 
 ### 3、文件操作
 
@@ -454,7 +423,7 @@ SDK 在当前连接内保存模式，断开连接时关闭检测。SDK 对每条
     
     /// 停止传输录音文件  参数fileName  文件名，非空，
     public static void stopGetFile(String fileName);
-
+    
     结果在onDeviceDataEvent接口返回，文件传输数据json格式：
     {
       "cmd":"cmd",
@@ -471,7 +440,7 @@ SDK 在当前连接内保存模式，断开连接时关闭检测。SDK 对每条
     state    标记：0 表示正常，非0表示异常
     record_file_state    0：传输完成； 1：文件不存在； 2：offset过大（预留）； 3：其他停止 4 : 传输中 5: stopGetFile方法停止
     name    文件名称
-
+    
     
     ///删除录音笔文件   参数文件名，文件名非空
     public static void deleteReordFile(String fileName);
@@ -493,34 +462,6 @@ SDK 在当前连接内保存模式，断开连接时关闭检测。SDK 对每条
     cmd    标记：14
     state    标记：0 表示正常，非0表示异常
     delete_state    0：成功； 1：失败；
-
-#### 设置离线文件传输间隔
-
-```java
-/// 设置离线文件传输间隔，单位：毫秒
-public static void sendFileTimeInterval(byte interval);
-
-// 示例：设置为 20 毫秒
-PNote.sendFileTimeInterval((byte) 20);
-```
-
-在蓝牙连接后调用，用于调整设备发送离线文件数据的间隔。Demo 限制输入为 `13–255` 毫秒；直接集成 SDK 时也应在 App 侧校验范围，Android SDK 将传入的单字节值直接发送给设备。
-
-Java / Kotlin 的 `byte` / `Byte` 为有符号类型，`128–255` 毫秒需先以整数校验，再通过 `(byte) interval` / `interval.toByte()` 转为协议使用的单字节值。
-
-结果通过 `onDeviceDataEvent(String data)` 异步返回：
-
-```json
-{
-  "cmd": "100",
-  "state": "0",
-  "data": {
-    "offline_transfer_interval_state": "0"
-  }
-}
-```
-
-`offline_transfer_interval_state`：`0` 表示设置成功，`1` 表示设置失败。方法返回仅表示调用已完成，需等待设备回调确认设置结果。
 
 ### 4、WIFI操作管理（建议使用快速连接设备 Wi-Fi）
 
@@ -606,7 +547,7 @@ public static void SetWifiPassword(String password);
 }
 ```
 
-`wifi_password_state` 为设备返回的操作结果 Code，以十进制字符串上报，具体含义以设备固件协议为准；`state=0` 不等同于密码设置成功。收到设备结果并确认成功后，下次连接热点时使用新密码。
+`wifi_password_state` 是十进制结果字符串，`"0"` 表示设置成功，`"1"` 表示失败。收到成功回调后，新密码在下次开启热点时生效。
 
 此接口修改的是设备自身热点密码；下方直传 Wi-Fi 接口的 `password` 是设备连接外部网络时使用的密码。
 
@@ -667,168 +608,42 @@ public static void GetWifi();
 
 `ssid` 为当前直传 Wi-Fi 名称，`status` 为连接状态（`0` 表示成功，`1` 表示失败），此字段仅用于 `cmd=30`。设置参数成功后，可调用查询接口确认设备的直传网络状态。
 
-### 5、OTA部分
+### 5、固件升级
 
-    ///获取版本号code
-    public static void getDeviceVersionCode();
-    结果在onDeviceDataEvent接口返回，格式：
-    {
-      "cmd":"cmd",
-      "state":"state",
-      "data":
-      {
-        "versionCode":"versionCode"
-      }
-    }
-    说明：
-    名称    描述
-    cmd    标记：18
-    state    标记：0 表示正常，非0表示异常
-    versionCode    版本code，字符串类似0001这样，主要用于判断比较版本
-    
-    //请求进入升级模式
-    public static void requestDeviceGotoOtaMode();
-    结果在onDeviceDataEvent接口返回，格式：
-    {
-      "cmd":"cmd",
-      "state":"state",
-      "data":
-      {
-          "prepareState":"prepareState"
-      }
-    }
-    说明：
-    名称    描述
-    cmd    标记：19
-    state    标记：0 表示正常，非0表示异常
-    prepareState    返回状态，0 和 3 表示可以进入升级状态，
-    1 表示不能进入升级状态，主要原因是可能是SD卡或者内存不足；
-    2 表示WiFi的TCP/IP未连接，升级模式需要在WiFi连接的状态下才能进行升级；
-    
-    //发送升级文件数据
-    public static void sendOtaFile(byte[] data);
-    
-    把整个update.ufw文件的数据一次性传递给SDK，由SDK来做分包发送；SDK会返回发送的数据进度
-    
-    结果在onDeviceDataEvent接口返回，格式：
-    {
-      "cmd":"cmd",
-      "state":"state",
-      "data":
-      {
-        "progress":"progress",
-        "total":"total"
-    
-      }
-    }
-    说明：
-    名称    描述
-    cmd    标记：20
-    state    标记：0 表示正常，非0表示异常
-    progress    当前进度字节；
-    total    总字节数
-    
-    当设备接收完成文件后设备会进入自动升级流程，结果会在下面json返回：
-    格式：
-    {
-      "cmd":"cmd",
-      "state":"state",
-      "data":
-      {
-        "receiveState":" receiveState"
-      }
-    }
-    说明：
-    名称    描述
-    cmd    标记：21
-    state    标记：0 表示正常，非0表示异常
-    receiveState  0：文件接收完成，准备重启（重启表示不代表升级成功，需要重启完成后建议连接完成蓝牙后获取一次版本code进行比较是否一致
-    1：文件接收错误，升级失败；如果WiFi连接或者蓝牙连接断开的时候，设备端会直接退出升级模式；
-    
-    OTA升级流程，目前这边的升级流程，供参考：
-    判断电池电量是否大于 20%
-    否 → 提示 “电池电量不足，不能升级” → 流程结束
-    是 → 进入下一步
-    判断是否连接设备 WiFi
-    否 → 提示 “需要先连接设备 WiFi” → 流程结束
-    是 → 进入下一步
-    APP 调用getDeviceVersionCode获取设备版本 code
-    对比 APP 版本 code 和设备版本 code
-    APP 版本 code ≤ 设备版本 code → 提示 “无需升级，版本已是最新” → 流程结束
-    APP 版本 code > 设备版本 code → 进入下一步
-    APP 调用requestDeviceGotoOtaMode让设备进入升级模式
-    接收设备回复码
-    回复 1 → 提示 “不能进入升级状态（SD 卡 / 内存不足）” → 流程结束
-    回复 2 → 提示 “WiFi 的 TCP/IP 未连接，需确保 WiFi 连接” → 流程结束
-    回复 0 或 3 → 设备正常进入升级模式，进入下一步
-    APP 通过sendotaFile函数一次性传输升级数据给 SDK
-    监控升级过程中 WiFi / 蓝牙连接状态
-    连接断开 → 设备退出升级模式 → 流程结束
-    连接正常 → 接收 SDK / 设备回复结果
-    处理回复结果
-    回复 1 → 提示 “文件接收错误，升级失败” → 流程结束
-    回复 0 → 提示 “文件接收完成，设备准备重启” → 进入下一步
-    设备重启完成后，重新连接蓝牙
-    再次获取设备版本 code 并与 APP 版本 code 对比
-    版本 code 一致 → 提示 “升级成功” → 流程结束
-    版本 code 不一致 → 提示 “升级失败（版本未更新）” → 流程结束
-    
-    //获取BK固件版本号
-    public static void getBKHDVersion();
-    
-    //下发BK升级固件URL地址
-    public static void setBK_UPGRADEHD(String url);
-    
-    BK OTA相关结果在onDeviceDataEvent接口返回，格式：
-    {
-      "cmd":"40",
-      "state":"0",
-      "data":
-      {
-        "log":原始蓝牙数据
-      }
-    }
-    
-    说明：
-    名称    描述
-    cmd    标记：41
-    state    标记：0 表示正常，非0表示异常
-    
-    "log":原始蓝牙数据
-    
-    BK OTA升级说明：
-    APP需要提供设备可访问的HTTP或HTTPS固件下载地址，并在HTTP响应头中返回文件长度Content-Length；
-    调用setBK_UPGRADEHD时传入未对完整地址进行URIEncode的URL；如果文件名包含特殊字符，仅对URL路径中的文件名进行编码；
-    调用getBKHDVersion获取当前BK固件版本号；
-    对比版本后调用setBK_UPGRADEHD下发升级地址；
-    通过cmd 40依次处理升级URL设置结果、下载进度和文件校验结果；
-    
-    部分 BK OTA相关结果在onDeviceDataEvent接口返回，格式：
-    {
-      "cmd":"41",
-      "state":"0",
-      "data":
-      {
-        "type":"type",
-        "value":"value"
-      }
-    }
-    说明：
-    名称    描述
-    cmd    标记：41
-    state    标记：0 表示正常，非0表示异常
-    
-    type    
-    01    返回BK固件版本号 
-    08    返回升级URL设置结果，0：成功；1：失败
-    09    返回固件下载进度 0-100
-    0A    返回固件文件校验结果，0：成功；1：失败
+#### 传入固件文件
 
-### 6、其它
+以下是 Demo 使用 Wi-Fi 升级 `.ufw` 固件的流程。结果通过 `onDeviceDataEvent` 返回。
+
+1. 确认电量高于 20%，并等待 `cmd="12"` 的 `data.wifi_state="2"`。
+2. 调用 `getDeviceVersionCode()`，从 `cmd="18"` 读取 `data.versionCode`（例如 `"0001"`）。目标固件版本高于当前版本时继续。
+3. 调用 `requestDeviceGotoOtaMode()` 并等待 `cmd="19"`。`data.prepareState` 为 `"0"` 或 `"3"` 时可以升级，`"1"` 表示设备无法进入升级模式（例如存储空间不足），`"2"` 表示升级所需的连接未建立。
+4. 调用 `sendOtaFile(byte[] data)`，一次传入完整固件文件。通过 `cmd="20"` 的 `data.progress` 和 `data.total` 读取当前进度和总字节数。传输期间蓝牙或 Wi-Fi 断开时，设备退出升级模式。
+5. 等待 `cmd="21"`。`data.receiveState="0"` 表示文件已接收、设备准备重启，`"1"` 表示文件传输失败。设备重启后重新连接蓝牙，再次查询版本号并与目标版本比较。
+
+#### 传入固件下载地址
+
+调用 `getBKHDVersion()` 查询当前版本。需要升级时，通过 `setBK_UPGRADEHD(String url)` 传入设备能访问的 HTTP 或 HTTPS 下载地址。下载响应需提供 `Content-Length`。文件名有特殊字符时，对 URL 路径中的文件名部分做百分号编码后传入完整地址。
+
+处理 `cmd="41"` 回调中的 `data.type` 和 `data.value`，这两个字段均为字符串。
+
+| `data.type` | `data.value` 的含义           |
+| ----------- | -------------------------- |
+| `"1"`       | 当前固件版本                     |
+| `"8"`       | 下载地址设置结果，`"0"` 成功，`"1"` 失败 |
+| `"9"`       | 下载进度百分比，范围为 0–100          |
+| `"10"`      | 固件校验结果，`"0"` 成功，`"1"` 失败   |
+
+```json
+{"cmd":"41","state":"0","data":{"type":"9","value":"70"}}
+```
+
+升级完成后重新查询固件版本，与目标版本比较以确认结果。
+
+### 6、心跳与设备设置
 
 #### 设备心跳
 
-以下接口用于支持心跳协议的杰理设备，调用前需保持蓝牙连接。
+设备支持心跳时可调用以下接口，调用前需保持蓝牙连接。
 
 ```java
 /// 设置设备是否发送心跳：0 关闭，1 开启
@@ -838,14 +653,12 @@ public static void setHeartbeatDataState(int state);
 public static void sendBackHeartbeatData();
 ```
 
-`setHeartbeatDataState` 仅接受 `0` 或 `1`，其他值抛出 `IllegalArgumentException`，不发送指令。
+`setHeartbeatDataState` 仅接受 `0` 或 `1`，其他值抛出 `IllegalArgumentException`。
 
-| 交互 | 协议指令 | SDK 回调 cmd | 说明 |
-| --- | --- | --- | --- |
-| 设备发送心跳 | 0x32 | 101 | App 收到后调用 sendBackHeartbeatData 回复 |
-| App 回复心跳 | 0x33 | — | 回复当前心跳，无需等待 cmd=102 |
-| App 设置心跳开关 | 0x34 | — | 调用 setHeartbeatDataState 下发设置 |
-| 设备回复心跳开关 | 0x35 | 102 | 确认设备心跳开关状态 |
+| SDK 回调 `cmd` | 含义           |
+| ------------ | ------------ |
+| `"101"`      | 收到设备心跳       |
+| `"102"`      | 收到设备心跳开关设置结果 |
 
 心跳通过 `onDeviceDataEvent(String data)` 返回：
 
@@ -892,11 +705,11 @@ PNote.setHeartbeatDataState(0); // 关闭设备心跳
 
 部分回调的 `data` 可能为空对象，App 应兼容字段缺失；此时不能从回调读取设备当前开关值。Demo 会使用当前待确认的设置值，并在 5 秒内未收到应答时显示超时。此超时是 Demo 的等待策略。
 
-Demo 的“设备发送”和“自动回复”分别控制设备心跳开关、App 是否回复心跳；关闭自动回复不会向设备下发关闭心跳指令。连接状态变化时 Demo 将“设备发送”的界面状态重置为开启，该界面初值不代表新收到设备状态回调。
+Demo 的“设备发送”和“自动回复”分别控制设备心跳开关、App 是否回复心跳。连接状态变化时 Demo 将“设备发送”的界面状态重置为开启，该界面初值不代表新收到设备状态回调。
 
 #### 设备信息与设置
 
-    /// 连接成功后同步时间，AuthKey 认证成功后再调用一次。SDK 按设备型号处理时间同步。
+    /// 连接成功后同步时间，AuthKey 认证成功后再调用一次。
     public static void syncTime();
     
     ///获取电池电量

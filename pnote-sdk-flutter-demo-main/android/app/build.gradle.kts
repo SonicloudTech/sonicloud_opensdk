@@ -9,6 +9,18 @@ plugins {
 }
 
 android {
+    if (providers.gradleProperty("split-per-abi").orNull.toBoolean()) {
+        splits.abi {
+            reset()
+            include("arm64-v8a")
+        }
+    } else {
+        buildTypes.configureEach {
+            ndk.abiFilters.clear()
+            ndk.abiFilters.add("arm64-v8a")
+        }
+    }
+
     packaging {
         jniLibs {
             pickFirsts += listOf(

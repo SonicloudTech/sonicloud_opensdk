@@ -100,7 +100,7 @@
 | DEMO-014 | 暂停录音 | SDK-009 |
 | DEMO-015 | 继续录音 | SDK-010 |
 | DEMO-016 | 停止录音 | SDK-011 |
-| DEMO-017 | 播放录音 | — |
+| DEMO-017 | 播放录音 / 播放最近保存的实时录音 | — |
 | DEMO-018 | 后连：获取录音文件名 | SDK-012 |
 | DEMO-019 | 后连：获取时长和流 | SDK-013 |
 | DEMO-020 | 获取电量 | SDK-025 |
@@ -116,7 +116,7 @@
 | DEMO-030 | 删除所有文件 | SDK-023 |
 | DEMO-031 | 选择传输文件 / 传输文件 | SDK-020 |
 | DEMO-032 | 停止传输 | SDK-021 |
-| DEMO-033 | 播放传输 | — |
+| DEMO-033 | 播放传输 / 播放最近保存的离线传输音频 | — |
 | DEMO-034 | 停止播放 | — |
 | DEMO-035 | 返回开始 | SDK-014 |
 | DEMO-036 | 返回暂停（占位） | SDK-015 |
@@ -149,12 +149,10 @@
 | DEMO-063 | 设备发送开关（连接后默认开启，`cmd=102` 的 `data.heartbeat_state` 为 `00` 表示开启、`01` 表示关闭） | SDK-065 |
 | DEMO-064 | App 回复开关 | 收到 `cmd=101` 时按此设置调用 SDK-066，默认开启 |
 | DEMO-065 | 设置传输间隔 | SDK-040 |
-| DEMO-066 | 分享音频 / 分享已保存的实时录音、传输音频、左右声道音频、双声道音频、处理后单声道及原始双声道 Opus | — |
+| DEMO-066 | 分享音频 / 分享已保存的实时录音、传输音频、SDK 回调的裸 Opus 数据和已有的声道音频 | — |
 | DEMO-067 | 播放左声道 | — |
 | DEMO-068 | 播放右声道 | — |
-| DEMO-069 | 播放双声道（离线文件） | — |
-| DEMO-070 | 播放处理后单声道 | — |
-| DEMO-071 | 续传文件 / 从停止传输成功时已接收的字节数继续传输所选文件 | SDK-020 |
+| DEMO-071 | 续传文件 / 从停止传输成功时的设备源文件偏移继续传输所选文件 | SDK-020 |
 
 ## 三、所有设备公共方法（显示在 展开 / 收起音频传输速率下方）
 demo 下方按钮排布
@@ -165,13 +163,13 @@ demo 下方按钮排布
 | DEMO-020 | DEMO-021 | DEMO-022 | DEMO-024 | DEMO-027 |
 | DEMO-028 | DEMO-031 | DEMO-032 | DEMO-029 | DEMO-030 |
 | DEMO-017 | DEMO-033 | DEMO-034 | DEMO-067 | DEMO-068 |
-| DEMO-023 | DEMO-025 | DEMO-071 | DEMO-069 | DEMO-070 |
+| DEMO-023 | DEMO-025 | DEMO-071 |
 
-Android 实时录音和离线文件传输均通过 `onDeviceStereoChannelDebugData(type, sourceType, data)` 输出左、右单声道（`type=0/1`），Demo 共用左右声道的 Ogg 播放文件。离线文件传输通过 `onDeviceStereoAudioData(type=1, sourceType=1, data)` 输出原始双声道，可通过「分享音频」导出双声道 Ogg 或保留 SDK 回调原始帧的双声道 Opus 文件。
+新版 Android 和 iOS SDK 对双声道设备的实时录音及 BLE／Wi-Fi 文件传输均返回左声道。实时录音使用「播放录音」试听。双声道设备的离线音频在 Android 保存为 `stereo_play.ogg`，在 iOS 解码保存为 `stereo_play.wav`，使用「播放传输」试听。两种文件均为单声道，可通过「分享音频」导出。
 
-Android 实时录音收到 `onDeviceStereoAudioData(type=0, sourceType=0, data)` 时，录音结束后保存为 `processed_mono.ogg`，可通过「播放处理后单声道」试听，或在「分享音频」中导出。主回调的 `type=2, sourceType=0` 为右声道人声检测结果，显示在日志栏。
+离线文件大小校验和断点续传按设备双声道源包每帧 80 字节计算。实时主回调的 `type=2, sourceType=0` 为右声道人声检测结果，显示在日志栏。
 
-iOS 通过 `deviceStereoAudioData` 和 `deviceStereoChannelDebugData` 接收对应数据，将左右声道、离线双声道和实时处理后单声道解码保存为 WAV。离线双声道同时支持分享原始 Opus，右声道人声检测结果显示在日志栏。
+本地有对应的左右声道调试文件时显示播放按钮（DEMO-067、DEMO-068）。
 
 ## 四、对应设备型号的其他功能（显示在公共方法按钮下方，标题：’type‘ ‘型号名称’ ‘设备name’，居中、不斜体，三项间距 24）
 设备型号 下方为其他功能 每行显示几个按钮，靠左排列
@@ -196,11 +194,22 @@ iOS 通过 `deviceStereoAudioData` 和 `deviceStereoChannelDebugData` 接收对�
 
 设备型号 5
 型号名称：D10
-| DEMO-048 | DEMO-051 | DEMO-050 | DEMO-049 |  |
-| DEMO-005 | DEMO-047 |  |  |  |
+| DEMO-048 | DEMO-051 | DEMO-050 | DEMO-005 | DEMO-047 |
 
-设备型号 48 49
-型号名称：JL01（新版7911）
+设备型号 48
+型号名称：JL01（新版7911 公版）
+| DEMO-039 | DEMO-040 连接（热点名） | DEMO-042 | DEMO-041 | DEMO-043 |
+| DEMO-044 | DEMO-045 | DEMO-052 | DEMO-053 | DEMO-054 |
+| DEMO-055 | DEMO-056 |两个方法占一行
+
+设备型号 49
+型号名称：江苏移动（新版7911）
+| DEMO-039 | DEMO-040 连接（热点名） | DEMO-042 | DEMO-041 | DEMO-043 |
+| DEMO-044 | DEMO-045 | DEMO-052 | DEMO-053 | DEMO-054 |
+| DEMO-055 | DEMO-056 |两个方法占一行
+
+设备型号 50
+型号名称：四川移动（新版7012）
 | DEMO-039 | DEMO-040 连接（热点名） | DEMO-042 | DEMO-041 | DEMO-043 |
 | DEMO-044 | DEMO-045 | DEMO-052 | DEMO-053 | DEMO-054 |
 | DEMO-055 | DEMO-056 |两个方法占一行
@@ -226,10 +235,17 @@ iOS 通过 `deviceStereoAudioData` 和 `deviceStereoChannelDebugData` 接收对�
 | DEMO-063 | DEMO-064 | DEMO-065 |  |  |
 | DEMO-055 | DEMO-056 |两个方法占一行
 
+设备型号 185
+型号名称：L09
+| DEMO-002 |(独占一行)
+| DEMO-039 | DEMO-040 密码连接 | DEMO-042 | DEMO-041 | DEMO-043 |
+| DEMO-044 | DEMO-045 | DEMO-005 | DEMO-047 | DEMO-046 |
+| DEMO-013 | DEMO-003 | DEMO-004 | DEMO-057（缩小版 颜色不变） |   |
+
 设备型号 198
 型号名称：C08-FB
 | DEMO-039 | DEMO-040 连接（热点名） | DEMO-042 | DEMO-041 | DEMO-043 |
-| DEMO-005 | DEMO-047 | DEMO-057（缩小版 颜色不变） |  |  |
+| DEMO-005 | DEMO-047 | DEMO-045 ｜ DEMO-057（缩小版 颜色不变） |  |
 
 设备型号 199
 型号名称：C08-DX
@@ -243,7 +259,7 @@ iOS 通过 `deviceStereoAudioData` 和 `deviceStereoChannelDebugData` 接收对�
 | DEMO-044 | DEMO-045| DEMO-057（缩小版 颜色不变） |  |  |
 
 设备型号 201
-型号名称：L09
+型号名称：L09-GT
 | DEMO-002 |(独占一行)
 | DEMO-039 | DEMO-040 密码连接 | DEMO-042 | DEMO-041 | DEMO-043 |
 | DEMO-044 | DEMO-045 | DEMO-005 | DEMO-047 | DEMO-046 |
@@ -255,6 +271,10 @@ iOS 通过 `deviceStereoAudioData` 和 `deviceStereoChannelDebugData` 接收对�
 | DEMO-039 | DEMO-040 密码连接 | DEMO-042 | DEMO-041 | DEMO-043 |
 | DEMO-044 | DEMO-045| DEMO-005 | DEMO-047 | DEMO-046 |
 | DEMO-057（缩小版 颜色不变）| DEMO-003 ｜ DEMO-004｜  ｜  ｜
+
+设备型号 217
+型号名称：L09 Wi-Fi直传
+| DEMO-048 | DEMO-051 | DEMO-050 | DEMO-005 | DEMO-047 |
 
 其他设备型号（非上面明确的设备类型）
 型号名称：其他

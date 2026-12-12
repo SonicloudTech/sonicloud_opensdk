@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 
 import '../bluetooth_constants.dart';
+import '../device_auth_config.dart';
 import '../provider_record_pen.dart';
 import '../device_localizations.dart';
 import '../file_transfer_size_check.dart';
@@ -14,6 +15,7 @@ class FileTransferTestRunner extends ChangeNotifier {
     Future<void> Function(String, bool Function())? startTransfer,
     Future<void> Function(bool)? setStorage,
     bool Function()? canStartTest,
+    String Function()? readAuthKey,
     void Function(String)? onReport,
   }) : _startTransfer =
            startTransfer ??
@@ -26,6 +28,7 @@ class FileTransferTestRunner extends ChangeNotifier {
            ((enabled) async =>
                _provider.setAudioDecodeAndStoreEnabled(enabled)),
        _canStartTest = canStartTest,
+       _readAuthKey = readAuthKey,
        _onReport = onReport {
     _provider.addListener(_sync);
     _sync();
@@ -35,6 +38,7 @@ class FileTransferTestRunner extends ChangeNotifier {
   final Future<void> Function(String, bool Function()) _startTransfer;
   final Future<void> Function(bool) _setStorage;
   final bool Function()? _canStartTest;
+  final String Function()? _readAuthKey;
   final void Function(String)? _onReport;
   final Map<String, int> _failures = {};
   List<RecordFileInfo> _files = [];
@@ -45,6 +49,9 @@ class FileTransferTestRunner extends ChangeNotifier {
   bool _refreshing = false;
   bool _interrupted = false;
   bool _connectionLost = false;
+  bool _reconnecting = false;
+  bool _authenticating = false;
+  bool _targetChanged = false;
   bool _disposed = false;
   bool? _previousStorage;
   int _completed = 0;
@@ -90,17 +97,31 @@ class FileTransferTestRunner extends ChangeNotifier {
 
   String? get _address {
     if (!_provider.isConnected) return null;
-    final address = _provider.deviceInfo?['address']?.toString();
-    if (address != null && address.isNotEmpty && address != 'null') {
+    return _deviceKey(_provider.deviceInfo);
+  }
+
+  String? _deviceKey(Map? device, {bool byName = false}) {
+    final address = device?['address']?.toString();
+    if (!byName && address != null && address.isNotEmpty && address != 'null') {
       return 'address:${address.toLowerCase()}';
     }
-    final name = _provider.deviceInfo?['name']?.toString();
+    final name = device?['name']?.toString();
     return name == null || name.isEmpty || name == 'null' ? null : 'name:$name';
   }
 
+  bool get _matchesTarget =>
+      _address == _target ||
+      (_reconnecting &&
+          _provider.isConnected &&
+          _target?.startsWith('name:') == true &&
+          _deviceKey(_provider.deviceInfo, byName: true) == _target);
+
   void _sync() {
     final address = _address;
-    if (isBusy && address != _target) {
+    if (isBusy &&
+        !_matchesTarget &&
+        (!_reconnecting || _authenticating || address != null)) {
+      if (address != null) _targetChanged = true;
       _connectionLost = true;
       _cancelPending?.call(StateError('设备已断开或已切换'));
     }
@@ -162,12 +183,18 @@ class FileTransferTestRunner extends ChangeNotifier {
     _deviceAddress = _target;
   }
 
-  Future<void> start({String? fileName, int repetitions = 1}) async {
+  Future<void> start({
+    String? fileName,
+    int repetitions = 1,
+    bool reconnectAfterTransfer = false,
+  }) async {
     if (!canStart) throw StateError('请先连接设备并停止录音');
     if (repetitions < 1) throw ArgumentError.value(repetitions, 'repetitions');
+    final reconnect = fileName != null && reconnectAfterTransfer;
     _isRunning = true;
     _interrupted = false;
     _connectionLost = false;
+    _targetChanged = false;
     _target = _address;
     _completed = 0;
     _total = 0;
@@ -183,6 +210,7 @@ class FileTransferTestRunner extends ChangeNotifier {
     var receivedBytes = 0;
     var headerWritten = false;
     final device = _provider.deviceInfo;
+    final reconnectDevice = reconnect ? Map<String, dynamic>.of(device!) : null;
     final deviceLabel = '${_provider.deviceType ?? "--"} · ${device?['name'] ?? "--"}';
     Future<void> writeHeader() async {
       if (headerWritten) return;
@@ -200,9 +228,21 @@ class FileTransferTestRunner extends ChangeNotifier {
     }
     notifyListeners();
     try {
+      final defaultAuthKey = reconnect
+          ? deviceAuthKeys[_provider.deviceType]
+          : null;
+      final enteredAuthKey = defaultAuthKey == null ? null : _readAuthKey?.call();
+      final authKey = enteredAuthKey?.trim().isNotEmpty == true
+          ? enteredAuthKey
+          : defaultAuthKey;
       await _setStorage(false);
       _requireConnection();
-      await _loadFiles();
+      if (authKey != null) await _authenticate(authKey);
+      if (!reconnect ||
+          _deviceAddress != _target ||
+          !_files.any((file) => file.name == fileName)) {
+        await _loadFiles();
+      }
       await writeHeader();
       if (_files.isEmpty) throw StateError('设备没有可传输的文件');
       if (fileName != null && !_files.any((file) => file.name == fileName)) {
@@ -310,10 +350,12 @@ class FileTransferTestRunner extends ChangeNotifier {
           } catch (_) {
             // The original transfer failure is recorded below.
           }
-          if (!terminal) await _stopTransfer(name);
+          if (!terminal && (!reconnect || _interrupted)) {
+            await _stopTransfer(name);
+          }
           if (_interrupted || _disposed) break;
           _recordFailure(error);
-          if (!terminal || _connectionLost) break;
+          if (!reconnect && (!terminal || _connectionLost)) break;
         } finally {
           active = false;
           elapsed.stop();
@@ -342,16 +384,29 @@ class FileTransferTestRunner extends ChangeNotifier {
           _activeFile = null;
           if ((terminal || !_interrupted) && !_disposed) _completed = index + 1;
         }
+        if (reconnectDevice != null) {
+          _reconnecting = true;
+          await _reconnect(reconnectDevice);
+          _connectionLost = false;
+          if (authKey != null) await _authenticate(authKey);
+          _reconnecting = false;
+        }
         notifyListeners();
       }
       _status = _interrupted ? '测试已中断' : '测试结束';
     } catch (error) {
       await writeHeader();
-      _onReport?.call('结果：${_interrupted || _disposed ? "中断" : "失败"}'
+      _onReport?.call('${_reconnecting ? "重连结果" : "结果"}：'
+          '${_interrupted || _disposed ? "中断" : "失败"}'
           ' 失败原因：${_failureReason(error)}\n');
-      if (!_interrupted && !_disposed) _recordFailure(error);
-      _status = _interrupted ? '测试已中断' : '测试结束';
+      if (!_interrupted && !_disposed && !_reconnecting) _recordFailure(error);
+      _status = _interrupted
+          ? '测试已中断'
+          : _reconnecting
+          ? '重连中止：${_failureReason(error)}'
+          : '测试结束';
     } finally {
+      _reconnecting = false;
       totalElapsed.stop();
       _onReport?.call('总耗时：${formatTestDuration(totalElapsed.elapsed)}\n'
           '累计接收：${(receivedBytes / 1024).toStringAsFixed(1)}KB\n'
@@ -367,6 +422,153 @@ class FileTransferTestRunner extends ChangeNotifier {
         _finished = null;
         if (!_disposed) notifyListeners();
       }
+    }
+  }
+
+  Future<void> _authenticate(String authKey) async {
+    _requireConnection();
+    _status = '正在认证设备';
+    _authenticating = true;
+    try {
+      notifyListeners();
+      final response = await _exchange(
+        action: () => _provider.authkeyConnect(authKey),
+        accepts: (event) => event['cmd']?.toString() == '31',
+        timeout: const Duration(seconds: 10),
+        timeoutMessage: '等待设备认证超时',
+      );
+      _requireConnection();
+      final data = response['data'];
+      if (response['state']?.toString() != '0' ||
+          data is! Map ||
+          data['authkey_state']?.toString() != '0') {
+        throw StateError('设备认证失败');
+      }
+    } finally {
+      _authenticating = false;
+    }
+  }
+
+  Future<void> _reconnect(Map<String, dynamic> device) async {
+    if (_interrupted || _disposed) throw StateError('测试已中断');
+    if (_targetChanged) throw StateError('设备已切换');
+    if (_provider.isConnected) {
+      _status = '正在断开设备';
+      await _waitForConnection(
+        ready: () => !_provider.isConnected,
+        action: () async => _provider.closeConnect(),
+        timeout: const Duration(seconds: 10),
+        timeoutMessage: '等待设备断开超时',
+      );
+    }
+
+    var connecting = false;
+    var connectionRequested = false;
+    var connectionFailed = false;
+    var closed = false;
+    var reconnected = false;
+    _status = '正在扫描并重连设备';
+    final byName = _target!.startsWith('name:');
+    try {
+      await _waitForConnection(
+        ready: () => connectionRequested && _matchesTarget,
+        action: () async => _provider.startSearch(),
+        timeout: const Duration(seconds: 30),
+        timeoutMessage: '重新连接设备超时',
+        onEvent: (event, fail) {
+          final data = event['data'];
+          if (data is! Map) return;
+          final cmd = event['cmd']?.toString();
+          final key = _deviceKey(data);
+          if (connectionRequested &&
+              cmd == '2' &&
+              const {'0', 'false'}.contains(data['connect_state']?.toString()) &&
+              (key?.startsWith('address:') != true || key == _target)) {
+            connectionFailed = true;
+            fail(StateError('设备连接失败'));
+          }
+          if (connecting ||
+              cmd != '1' ||
+              event['state']?.toString() != '0' ||
+              _deviceKey(data, byName: byName) != _target) {
+            return;
+          }
+          connecting = true;
+          unawaited(() async {
+            try {
+              await _provider.stopSearch();
+              if (closed || _interrupted || _disposed || _targetChanged) return;
+              final name = data['name']?.toString();
+              if (name != null && name.isNotEmpty && name != 'null') {
+                device['name'] = name;
+              }
+              if (key?.startsWith('address:') == true) {
+                device['address'] = data['address'].toString();
+                _target = key;
+              }
+              connectionRequested = true;
+              await _provider.connect(device);
+            } catch (error) {
+              fail(error);
+            }
+          }());
+        },
+      );
+      final address = _address;
+      if (address == null || !_matchesTarget) {
+        throw StateError('重连后设备已断开或已切换');
+      }
+      _target = _deviceAddress = address;
+      device['address'] = _provider.deviceInfo?['address'];
+      reconnected = true;
+    } finally {
+      closed = true;
+      if (!_targetChanged) {
+        if (!connectionRequested) await _provider.stopSearch();
+        if (connectionRequested && !connectionFailed && !reconnected) {
+          await _provider.closeConnect();
+        }
+      }
+    }
+  }
+
+  Future<void> _waitForConnection({
+    required bool Function() ready,
+    required Future<void> Function() action,
+    required Duration timeout,
+    required String timeoutMessage,
+    void Function(Map<String, dynamic>, void Function(Object))? onEvent,
+  }) async {
+    if (_interrupted || _disposed) throw StateError('测试已中断');
+    if (_targetChanged) throw StateError('设备已切换');
+    final result = Completer<void>();
+    void fail(Object error) {
+      if (!result.isCompleted) result.completeError(error);
+    }
+
+    void check() {
+      if (!result.isCompleted && ready()) result.complete();
+    }
+
+    final subscription = onEvent == null
+        ? null
+        : _provider.streamController.stream.listen((event) {
+            if (!result.isCompleted) onEvent(event, fail);
+          });
+    final timer = Timer(timeout, () => fail(TimeoutException(timeoutMessage)));
+    _provider.addListener(check);
+    _cancelPending = fail;
+    try {
+      unawaited(Future<void>.sync(action).then((_) => check(), onError: fail));
+      if (!_disposed) notifyListeners();
+      await result.future;
+      if (_interrupted || _disposed) throw StateError('测试已中断');
+      if (_targetChanged) throw StateError('设备已切换');
+    } finally {
+      timer.cancel();
+      _cancelPending = null;
+      _provider.removeListener(check);
+      await subscription?.cancel();
     }
   }
 

@@ -1,12 +1,14 @@
 # Soni iOS SDK Development Guide
 
-[iOS SDK 中文文档](<iOS SDK开发文档.md>) · [Android SDK guide](Android-SDK-Guide.en.md) · [Demo README](README.en.md)
+[iOS SDK 中文文档](<iOS SDK开发文档.md>) · [Android SDK guide](../pnote-android-sdk/Android-SDK-Guide.en.md) · [Demo README](../../pnote-sdk-flutter-demo-main/README.en.md)
+
+This guide covers SDK setup, public APIs, and the callbacks your app receives.
 
 ## Integrate and initialize the SDK
 
-Add [`libPNote.a`](ios/Runner/sonilib/libPNote.a) to your Xcode app target under **Build Phases → Link Binary With Libraries**, and make [`PNode.h`](ios/Runner/sonilib/PNode.h) available to the target. Import the header in Objective-C or from your app's bridging header for Swift. [Demo bridging header](ios/Runner/Runner-Bridging-Header.h)
+Add [`libPNote.a`](libPNote.a) to your Xcode app target under **Build Phases → Link Binary With Libraries**, and make [`PNode.h`](PNode.h) available to the target. Import the header in Objective-C or from your app's bridging header for Swift. [Demo bridging header](../../pnote-sdk-flutter-demo-main/ios/Runner/Runner-Bridging-Header.h)
 
-To enable right-channel voice activity detection (VAD), extract the bundled `SileroVAD.xcframework.zip`, then add the entire `SileroVAD.xcframework` to the Xcode app target and set it to **Embed & Sign** under **General → Frameworks, Libraries, and Embedded Content**. [SileroVAD Xcode setup](ios/Runner/sonilib/SileroVAD链接说明.md)
+To enable right-channel voice activity detection (VAD), add the entire `SileroVAD.xcframework` to the Xcode app target and set it to **Embed & Sign**. [SileroVAD Xcode setup](SileroVAD链接说明.md)
 
 Implement `WindBleDelegate` and assign an instance to the `delegate` of `[PNode Shared]` before issuing commands. The SDK holds the delegate weakly, so keep it alive in your app. In Swift, the demo assigns `PNode.shared().delegate = self` in `AppDelegate`.
 
@@ -16,26 +18,24 @@ Implement `WindBleDelegate` and assign an instance to the `delegate` of `[PNode 
 | `deviceRecordData:(NSData *)recordData` | Live recording audio |
 | `deviceFileData:(NSData *)fileData` | Audio from a recorder file transfer |
 | `logInfo:(NSString *)log` | SDK log text |
-| `deviceStereoAudioData:sourceType:data:` (optional) | Processed mono audio, original stereo packets, or right-channel voice activity results |
-| `deviceStereoChannelDebugData:sourceType:data:` (optional) | One raw 20 ms mono Opus packet per callback, with the left channel first for each frame |
+| `deviceStereoAudioData:sourceType:data:` (optional) | Left-channel audio from a stereo recording or a right-channel voice activity result |
+| `deviceStereoChannelDebugData:sourceType:data:` (optional) | One raw 20 ms mono Opus packet from the live left channel (`channel=0`) |
 
-For both optional callbacks, `sourceType` is `0` for live audio and `1` for file transfers. The debug callback uses `channel=0` for left and `channel=1` for right. The main stereo callback reports these payloads.
+`sourceType` is `0` for live audio and `1` for file transfers. Implement the main stereo callback to receive the following payloads. Otherwise, `deviceRecordData:` and `deviceFileData:` receive the corresponding left-channel audio.
 
 | `type` | Source | Payload |
 | --- | --- | --- |
-| `0` (`PNoteStereoAudioMixedMono`) | Live recording | One variable-length raw 20 ms mono Opus packet |
-| `1` (`PNoteStereoAudioOriginalStereo`) | File transfer | One complete 80-byte original stereo Opus packet |
+| `0` (`PNoteStereoAudioRealtimeLeftChannel`) | Live recording | One variable-length raw 48 kHz, 20 ms mono Opus packet from the left channel |
+| `1` (`PNoteStereoAudioOfflineLeftChannel`) | BLE or Wi-Fi file transfer | One left-channel packet in the same format as live audio |
 | `2` (`PNoteStereoAudioRightVADResult`) | Live recording | One byte on the main thread. `0` means no speech, `1` means speech, and `2` means detection is unavailable. |
 
-### L09 phone attachment mode
+File resume offsets refer to bytes in the original device file.
 
-When a connected L09 reports its attachment mode, the SDK automatically acknowledges success and delivers `cmd=104` through `deviceDataEvent:`. The `data.mode` field is the string `"0"` or `"1"`. For a manual reply, call `replyPhoneAttachment:(int)code` with `0` for success or `1` for failure.
-
-Add the Bluetooth and local network usage descriptions for the features you use. The demo also declares location usage for Wi-Fi information. [Demo Info.plist](ios/Runner/Info.plist)
+Add the Bluetooth and local network usage descriptions for the features you use. The demo also declares location usage for Wi-Fi information. [Demo Info.plist](../../pnote-sdk-flutter-demo-main/ios/Runner/Info.plist)
 
 ### Event format
 
-Device events are asynchronous. Use `cmd` to dispatch each event. The top-level `state` is typically `0` for a normal response and nonzero for an error. Check any command-specific field in `data` to confirm the device operation succeeded.
+Device events are asynchronous. Use the SDK event identifier `cmd` to dispatch each event. The top-level `state` is typically `0` for a normal response and nonzero for an error. Check any command-specific field in `data` to confirm the device operation succeeded.
 
 ```json
 {
@@ -49,7 +49,7 @@ Device events are asynchronous. Use `cmd` to dispatch each event. The top-level 
 }
 ```
 
-The API names below are Objective-C instance methods on `[PNode Shared]`. See the [iOS bridge](ios/Runner/AppDelegate.swift) for usage from Swift.
+The API names below are Objective-C instance methods on `[PNode Shared]`. See the [iOS bridge](../../pnote-sdk-flutter-demo-main/ios/Runner/AppDelegate.swift) for usage from Swift.
 
 ## Discover and connect to a recorder
 
@@ -61,13 +61,13 @@ The API names below are Objective-C instance methods on `[PNode Shared]`. See th
 | Check the connection | `isDeviceConnected` | Returns `BOOL` synchronously |
 | Disconnect | `closeConnect` | `cmd=2` |
 
-Use the name and address from the scan event. The SDK also exposes `connectDevice:(NSString *)name` for connection by name. In the connection event, `connect_state` is `1` for connected and `0` for disconnected. The SDK also reports unexpected disconnects, such as when the recorder is powered off. Synchronize the recorder clock after connecting. See [Device information and settings](#device-information-and-settings).
+Use the name and address from the scan event. The SDK returns `productType` as a string. The SDK also exposes `connectDevice:(NSString *)name` for connection by name. In the connection event, `connect_state` is `"1"` when connected and `"0"` when disconnected. The SDK also reports unexpected disconnects, such as when the recorder is powered off. Synchronize the recorder clock after connecting. See [Device information and settings](#device-information-and-settings).
 
 ### AuthKey authentication and binding
 
-On models that support AuthKey, connect over Bluetooth first. Pass the device's current AuthKey to `authkeyConnect:`, then wait for `cmd=31` and confirm that authentication succeeded. Keep Bluetooth connected when calling the change or reset method below.
+When AuthKey is required, connect over Bluetooth first. Pass the device's current AuthKey to `authkeyConnect:`, then wait for `cmd=31` and confirm that authentication succeeded. Keep Bluetooth connected when calling the change or reset method below.
 
-The key is 64 hexadecimal characters (32 bytes). Either letter case is accepted, with optional surrounding whitespace and an optional `0x` or `0X` prefix. The prefix is excluded from the 64-character count. Validate the key before calling. The SDK sends no command for an invalid key, so there is no device response for that input.
+The key is 64 hexadecimal characters (32 bytes). Either letter case is accepted, with optional surrounding whitespace and an optional `0x` or `0X` prefix. The prefix is excluded from the 64-character count. Validate the key before calling. The SDK rejects an invalid key without a result callback.
 
 | API | Event | Effect |
 | --- | --- | --- |
@@ -75,7 +75,7 @@ The key is 64 hexadecimal characters (32 bytes). Either letter case is accepted,
 | `resetAuthkey:(NSString *)authkey` | `cmd=32` | Set a new key after authenticating with the current key |
 | `unbondAuthkey` | `cmd=33` | Remove the binding and reset the AuthKey to the factory key after authenticating |
 
-All three events report `data.authkey_state` as a decimal string. Use the recorder's firmware protocol to interpret the operation result. Method names are case-sensitive.
+All three events report `data.authkey_state` as a decimal string. `"0"` means the operation succeeded and `"1"` means it failed. Check this field to confirm the result. Method names are case-sensitive.
 
 Once the device confirms success, the change or reset takes effect on the next Bluetooth connection. On that connection, authenticate with the new AuthKey after a change or with the factory AuthKey after a reset.
 
@@ -95,7 +95,7 @@ Validate device names as 2–16 ASCII letters or digits (`[A-Za-z0-9]`). The nam
 
 | Operation | API | Event and fields |
 | --- | --- | --- |
-| Start recording | `startRecord` or `startRecord:(NSInteger)boneMic` on L09 | `cmd=3`: `record_state`, `fileName` |
+| Start recording | `startRecord` or `startRecord:(NSInteger)boneMic` when microphone selection is supported | `cmd=3`: `record_state`, `fileName` |
 | Pause recording | `pauseRecord` | `cmd=3` |
 | Resume recording | `continueRecord` | `cmd=3` |
 | Stop recording | `stopRecord` | `cmd=3` |
@@ -105,13 +105,21 @@ Validate device names as 2–16 ASCII letters or digits (`[A-Za-z0-9]`). The nam
 
 For `cmd=3`, `record_state` is `0` for idle or stopped, `1` for recording, and `2` for paused. `deviceRecordData:` delivers live audio. The documented Opus format is 16 kHz mono with 40 bytes per frame.
 
-On L09, pass `0` to `startRecord:` for the digital microphone or `1` for the bone-conduction microphone. The SDK sends no recording command for other values.
+When microphone selection is supported, pass `0` to `startRecord:` for the digital microphone or `1` for the bone-conduction microphone. The SDK rejects other values.
 
 ```objective-c
 [[PNode Shared] startRecord:0]; // Digital microphone
 ```
 
 In Swift, use `PNode.shared().startRecord(0)`.
+
+### Phone attachment mode
+
+When phone attachment detection is supported, `deviceDataEvent:` reports attachment status with `cmd="104"`. The string `data.mode` is `"0"` when the recorder is detached and `"1"` when it is attached to the phone.
+
+```json
+{"cmd":"104","state":"0","data":{"mode":"1"}}
+```
 
 ### Recorder button requests
 
@@ -141,16 +149,6 @@ Call `sendAppShowState:(int)state` when the app lifecycle changes. Pass `1` on e
 
 Pass a nonempty filename. Pass offsets as decimal strings. Use `@"0"` to download from the beginning. For range downloads, the numeric value of `end` must be greater than `offset`.
 
-### Offline file transfer interval
-
-After connecting over Bluetooth, call `sendFileTimeInterval:(uint8_t)interval` to set the spacing between device packets in milliseconds. The demo accepts `13–255` ms. Validate the integer before converting it to `uint8_t` in Objective-C or `UInt8` in Swift.
-
-```objective-c
-[[PNode Shared] sendFileTimeInterval:20];
-```
-
-The device reports `cmd=100`. `data.offline_transfer_interval_state` is `0` for success and `1` for failure.
-
 ## Wi-Fi
 
 Use quick connect to open the recorder hotspot and connect to it.
@@ -162,13 +160,13 @@ Use quick connect to open the recorder hotspot and connect to it.
 | `connectDeviceWiFi` / `disconnectDeviceWiFi` | Initiate or close the connection to the recorder over Wi-Fi |
 | `getDeviceWiFiState` | Query the recorder's TCP connection status |
 
-These methods report through `cmd=12` with `data.wifi_state` and `data.wifiName`. The recorder can also send this event when a phone joins its hotspot. The [README status table](README.en.md#wi-fi-status-codes) lists all six values. Wait for `wifi_state=2` before starting a Wi-Fi transfer or UFW update.
+These methods report through `cmd=12` with `data.wifi_state` and `data.wifiName`. The recorder can also send this event when a phone joins its hotspot. The [README status table](../../pnote-sdk-flutter-demo-main/README.en.md#wi-fi-status-codes) lists all six values. Wait for `wifi_state=2` before starting a Wi-Fi transfer or UFW update.
 
 ### Quick connect to the recorder hotspot
 
 To disconnect from Wi-Fi, or if quick connect fails, call `disconnectDeviceWiFi` and then `closeWiFi`.
 
-Keep Bluetooth connected and finish AuthKey authentication first on models that require it. Quick connect opens the device hotspot, joins it, and establishes TCP. Enable **Hotspot Configuration** under the app target's Signing & Capabilities. Use signing and a provisioning profile that support `com.apple.developer.networking.HotspotConfiguration`. Keep the app in the foreground and handle any iOS network-join confirmation.
+Keep Bluetooth connected and finish AuthKey authentication first if required. Quick connect opens the device hotspot, joins it, and establishes TCP. Enable **Hotspot Configuration** under the app target's Signing & Capabilities. Use signing and a provisioning profile that support `com.apple.developer.networking.HotspotConfiguration`. Keep the app in the foreground and handle any iOS network-join confirmation.
 
 ```objective-c
 [[PNode Shared] quickConnectDeviceWiFiWithWiFiTimeout:30 tcpTimeout:10 password:@"12345678"];
@@ -179,7 +177,7 @@ Choose the call that matches the device hotspot. Pass its current password, or u
 
 ### Set the recorder hotspot password
 
-With Bluetooth connected, call `setWifiPassword:(NSString *)password` on supported models. The password must contain 8–16 characters. An invalid password is rejected before a command is sent. The result is sent as `cmd=34` with `data.wifi_password_state`, a decimal string defined by the recorder firmware. After confirmed success, the new password takes effect on the next hotspot start.
+With Bluetooth connected, call `setWifiPassword:(NSString *)password` when hotspot password configuration is supported. The password must contain 8–16 characters. The SDK rejects an invalid password without a result callback. The result is sent as `cmd=34` with `data.wifi_password_state`, a decimal string. `"0"` means success and `"1"` means failure. After confirmed success, the new password takes effect on the next hotspot start.
 
 ### Configure Wi-Fi Direct upload
 
@@ -196,39 +194,43 @@ For `cmd=27` and `cmd=28`, `wifi_direct_state` is `0` for success and `1` for fa
 
 ## Firmware updates
 
-### UFW OTA
+### Pass a firmware file
+
+The demo uses the following Wi-Fi flow for `.ufw` firmware.
 
 1. Confirm the battery is above 20% and the recorder has an active TCP connection (`wifi_state=2`).
 2. Call `getDeviceVersionCode` and read `data.versionCode` from `cmd=18`. It is a string such as `"0001"`. Continue if the target firmware version code is newer than the installed one.
 3. Call `requestDeviceGotoOtaMode` and wait for `cmd=19`. Read `data.prepareState`. Values `0` and `3` mean the device can enter OTA mode. Value `1` means it cannot enter, for example because the SD card or storage is unavailable or full. Value `2` means the TCP connection is missing.
-4. Pass the entire UFW firmware file to `sendOtaFile:(NSData *)data` in one call. The SDK splits it into packets. Track bytes sent and total bytes in `data.progress` and `data.total` from `cmd=20`. If Bluetooth or Wi-Fi disconnects during transfer, the recorder exits OTA mode.
-5. Wait for `cmd=21`. `data.receiveState=0` means the recorder received the file and is preparing to restart. A value of `1` means the file was rejected. After restart, reconnect over Bluetooth and call `getDeviceVersionCode` again. Compare the returned code with the target to verify the update.
+4. Pass the entire UFW firmware file to `sendOtaFile:(NSData *)data` in one call. Track bytes sent and total bytes in `data.progress` and `data.total` from `cmd=20`. If Bluetooth or Wi-Fi disconnects during transfer, the recorder exits OTA mode.
+5. Wait for `cmd=21`. `data.receiveState="0"` means the recorder received the file and is preparing to restart. A value of `"1"` means the transfer failed. After restart, reconnect over Bluetooth and call `getDeviceVersionCode` again. Compare the returned code with the target to verify the update.
 
-### BK OTA
+### Pass a firmware download URL
 
-Call `getBKHDVersion` and compare the installed BK firmware version with the target version. To update, host the firmware at an HTTP or HTTPS URL that the recorder can reach. The response must include `Content-Length`. Pass the URL to `setBKUpgradeHD:(NSString *)url`. If the filename contains special characters, percent-encode the filename component of the path and pass the full URL as a normal URL.
+Call `getBKHDVersion` to read the current version. If an update is needed, pass a reachable HTTP or HTTPS download URL to `setBKUpgradeHD:(NSString *)url`. The response must include `Content-Length`. If the filename contains special characters, percent-encode the filename component of the path and pass the full URL.
 
-BK events use `cmd=40` or `cmd=41`. A raw `cmd=40` event can carry `data.log`. For structured events, read `data.type` and `data.value`.
+Handle the `cmd="41"` event. Both `data.type` and `data.value` are strings.
 
-| Type | Meaning of `value` |
+| `data.type` | Meaning of `data.value` |
 | --- | --- |
-| `01` | BK firmware version |
-| `08` | URL accepted (`0`) or rejected (`1`) |
-| `09` | Download progress (`0–100`) |
-| `0A` | Firmware validation passed (`0`) or failed (`1`) |
+| `"1"` | Current firmware version |
+| `"8"` | URL accepted (`"0"`) or rejected (`"1"`) |
+| `"9"` | Download progress as a percentage (`0–100`) |
+| `"10"` | Firmware validation passed (`"0"`) or failed (`"1"`) |
 
-The demo accepts events from either command ID and verifies the resulting firmware version after a successful validation.
+```json
+{"cmd":"41","state":"0","data":{"type":"9","value":"70"}}
+```
+
+After the update completes, query the firmware version again and compare it with the target version.
 
 ## Device heartbeat
 
-Keep Bluetooth connected to a JieLi recorder that supports the heartbeat protocol. Call `setHeartbeatDataState:(int)state` with `1` to enable device heartbeats or `0` to disable them. Other values throw `NSInvalidArgumentException`.
+Keep Bluetooth connected when using the heartbeat APIs. Call `setHeartbeatDataState:(int)state` with `1` to enable device heartbeats or `0` to disable them. Other values throw `NSInvalidArgumentException`.
 
-| Direction | Protocol command | Event or action |
-| --- | --- | --- |
-| Recorder to app | `0x32` | `cmd=101`, the recorder sent a heartbeat |
-| App to recorder | `0x33` | Call `sendBackHeartbeatData` to reply |
-| App to recorder | `0x34` | Call `setHeartbeatDataState:(int)state` to configure heartbeats |
-| Recorder to app | `0x35` | `cmd=102`, the recorder reports the setting |
+| SDK event `cmd` | Meaning |
+| --- | --- |
+| `"101"` | The recorder sent a heartbeat |
+| `"102"` | The recorder reports the heartbeat setting result |
 
 Reply to a successful `cmd=101` event without waiting for `cmd=102`. This example handles the heartbeat in `WindBleDelegate`.
 
@@ -252,7 +254,7 @@ For `cmd=102`, `data.heartbeat_state` is `"00"` when enabled and `"01"` when dis
 
 ## Device information and settings
 
-Call `syncTime` after connecting and again after successful AuthKey authentication. The SDK handles time synchronization for each device model.
+Call `syncTime` after connecting and again after successful AuthKey authentication.
 
 | API | Event and fields |
 | --- | --- |

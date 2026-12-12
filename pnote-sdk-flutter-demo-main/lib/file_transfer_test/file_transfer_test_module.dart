@@ -22,6 +22,7 @@ class FileTransferTestModule extends StatefulWidget {
 class _FileTransferTestModuleState extends State<FileTransferTestModule> {
   final _repetitions = TextEditingController(text: '1');
   String? _selectedFile;
+  bool _reconnectAfterTransfer = false;
 
   @override
   void dispose() {
@@ -52,6 +53,7 @@ class _FileTransferTestModuleState extends State<FileTransferTestModule> {
       () => widget.runner.start(
         fileName: _selectedFile,
         repetitions: repetitions,
+        reconnectAfterTransfer: _reconnectAfterTransfer,
       ),
     );
   }
@@ -156,7 +158,6 @@ class _FileTransferTestModuleState extends State<FileTransferTestModule> {
                   spacing: 6,
                   children: [
                     Expanded(
-                      flex: 2,
                       child: TextField(
                         controller: _repetitions,
                         enabled: !locked,
@@ -166,13 +167,27 @@ class _FileTransferTestModuleState extends State<FileTransferTestModule> {
                       ),
                     ),
                     Expanded(
-                      flex: 3,
                       child: FilledButton(
                         onPressed: canStart && _selectedFile != null
                             ? _startRepeated
                             : null,
                         style: _testButtonStyle(),
-                        child: const Text('单文件重复传输测试'),
+                        child: const Text('单个传输'),
+                      ),
+                    ),
+                    MergeSemantics(
+                      child: Row(
+                        children: [
+                          Text('断连重连', style: theme.textTheme.bodySmall),
+                          Switch(
+                            value: _reconnectAfterTransfer,
+                            onChanged: locked
+                                ? null
+                                : (value) => setState(
+                                    () => _reconnectAfterTransfer = value,
+                                  ),
+                          ),
+                        ],
                       ),
                     ),
                   ],

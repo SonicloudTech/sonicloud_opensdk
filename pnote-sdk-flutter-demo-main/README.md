@@ -76,8 +76,8 @@ iOS 使用 `FlutterSceneDelegate` 启动，原生通道和 Flutter 插件在 `di
 
 | 平台 | 中文开发文档 | English SDK guide |
 | --- | --- | --- |
-| Android | [Android SDK 开发文档](<android SDK开发文档.md>) | [Android SDK Development Guide](Android-SDK-Guide.en.md) |
-| iOS | [iOS SDK 开发文档](<iOS SDK开发文档.md>) | [iOS SDK Development Guide](iOS-SDK-Guide.en.md) |
+| Android | [Android SDK 开发文档](<android/app/src/main/libs/android SDK开发文档.md>) | [Android SDK Development Guide](android/app/src/main/libs/Android-SDK-Guide.en.md) |
+| iOS | [iOS SDK 开发文档](<ios/Runner/sonilib/iOS SDK开发文档.md>) | [iOS SDK Development Guide](ios/Runner/sonilib/iOS-SDK-Guide.en.md) |
 
 - [`lib/main.dart`](lib/main.dart) 和 [`lib/demo_function_panel.dart`](lib/demo_function_panel.dart) 提供设备页与按型号显示的操作入口。 [Demo 功能列表](<Demo功能列表.md>)
 - [`lib/provider_record_pen.dart`](lib/provider_record_pen.dart) 负责命令发送、事件分发和设备状态管理。

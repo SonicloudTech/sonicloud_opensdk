@@ -193,9 +193,15 @@ void main() {
     await connect(null);
     expect(find.text('Other'), findsOneWidget);
     expect(find.text('Unknown'), findsOneWidget);
-    for (final type in [48, 49]) {
+    const models = {
+      48: 'JL01 (new 7911, standard version)',
+      49: 'Jiangsu Mobile (new 7911)',
+      50: 'Sichuan Mobile (new 7012)',
+      217: 'L09 Direct Wi-Fi',
+    };
+    for (final MapEntry(key: type, value: name) in models.entries) {
       await connect(type);
-      expect(find.text('JL01 (new 7911)'), findsOneWidget);
+      expect(find.text(name), findsOneWidget);
       expect(find.text('$type'), findsOneWidget);
       expect(find.text('Soni'), findsOneWidget);
     }

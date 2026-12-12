@@ -164,6 +164,34 @@ void main() {
     expect(checks.single.matches, isTrue);
   });
 
+  sizeTest('left-channel file packets use source bytes for stop and resume', (
+    tester,
+    provider,
+    checks,
+  ) async {
+    await files(tester, 400);
+    provider.setAudioDecodeAndStoreEnabled(false);
+    await provider.sendFileFromPenToPhoneWithOffset('a.opus', 41);
+    await emit(tester, {
+      'audioType': AudioDataType.file,
+      'audioPackets': [Uint8List(28), Uint8List(93)],
+    });
+    await provider.stopTransferFile('a.opus');
+    await finish(tester, 'a.opus', 5);
+    final offset = provider.transferResumeOffsetFor('a.opus');
+    expect(offset, 240);
+
+    await provider.sendFileFromPenToPhoneWithOffset('a.opus', offset!);
+    await emit(tester, {
+      'audioType': AudioDataType.file,
+      'audioPackets': [Uint8List(39), Uint8List(103)],
+    });
+    await finish(tester);
+    expect(checks.single.receivedBytes, 160);
+    expect(checks.single.expectedBytes, 160);
+    expect(checks.single.matches, isTrue);
+  });
+
   sizeTest('stopped transfers do not produce a successful completion check', (
     tester,
     provider,

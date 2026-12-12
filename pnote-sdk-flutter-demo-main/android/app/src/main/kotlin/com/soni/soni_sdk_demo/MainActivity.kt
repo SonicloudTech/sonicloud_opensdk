@@ -24,7 +24,7 @@ class MainActivity : FlutterFragmentActivity(), DeviceDataListener {
     private val channel = "com.soni.soni_sdk_demo/recordPen"
     private val eventChannelName = "com.soni.soni_sdk_demo/eventChannel";
     private var eventSink: EventChannel.EventSink? = null;
-    private val stereoFileAudioBatch = StereoFileAudioBatch()
+    private val fileOpusBatch = FileOpusBatch()
     private val mainHandler = Handler(Looper.getMainLooper())
     /** B 款 AES 会话 IV，后续 packet 共用；A 款不使用 */
     private var sessionIv: ByteArray? = null
@@ -192,7 +192,7 @@ class MainActivity : FlutterFragmentActivity(), DeviceDataListener {
                 }
 
                 "close" -> {
-                    synchronized(stereoFileAudioBatch) { stereoFileAudioBatch.clear() }
+                    synchronized(fileOpusBatch) { fileOpusBatch.clear() }
                     PNote.closeConnect()
                     result.success("close success")
                 }
@@ -212,7 +212,7 @@ class MainActivity : FlutterFragmentActivity(), DeviceDataListener {
                     val offset = arguments?.get("offset") as? Int ?: 0
                     // 🔹 打印接收到的值
                     Log.d("PNote_Debug", "startGetFile -> fileName: $fileName, offset: $offset")
-                    synchronized(stereoFileAudioBatch) { stereoFileAudioBatch.start(fileName) }
+                    synchronized(fileOpusBatch) { fileOpusBatch.start(fileName) }
                     PNote.startGetFile(fileName,offset)
                     result.success(null)
                 }
@@ -220,7 +220,7 @@ class MainActivity : FlutterFragmentActivity(), DeviceDataListener {
                 "stopGetFile" -> {
                     val arguments = call.arguments as? Map<*, *>
                     val fileName = arguments?.get("fileName") as? String ?: ""
-                    synchronized(stereoFileAudioBatch) { stereoFileAudioBatch.requestStop(fileName) }
+                    synchronized(fileOpusBatch) { fileOpusBatch.requestStop(fileName) }
                     PNote.stopGetFile(fileName)
                     result.success(null)
                 }
@@ -316,7 +316,7 @@ class MainActivity : FlutterFragmentActivity(), DeviceDataListener {
                     val end = arguments?.get("end") as? Int ?: 0
                     // 🔹 打印接收到的值
                     Log.d("开始调用", "PNote.startGetFileByFromToEnd() -> fileName: $fileName, end: $end")
-                    synchronized(stereoFileAudioBatch) { stereoFileAudioBatch.start(fileName) }
+                    synchronized(fileOpusBatch) { fileOpusBatch.start(fileName) }
                     PNote.startGetFileByFromToEnd(fileName,0,end)
                     result.success(null)
                 }
@@ -528,7 +528,7 @@ class MainActivity : FlutterFragmentActivity(), DeviceDataListener {
                 }
 
                 override fun onCancel(arguments: Any?) {
-                    synchronized(stereoFileAudioBatch) { stereoFileAudioBatch.clear() }
+                    synchronized(fileOpusBatch) { fileOpusBatch.clear() }
                     eventSink = null
                 }
             }
@@ -559,10 +559,10 @@ class MainActivity : FlutterFragmentActivity(), DeviceDataListener {
             val status = fileData?.optInt("record_file_state", -1) ?: -1
             if (status in 0..3 || status == 5) {
                 val name = fileData?.optString("name")?.takeIf { it.isNotEmpty() }
-                synchronized(stereoFileAudioBatch) {
-                    val tail = stereoFileAudioBatch.finish(name, status, event.optInt("state") == 0)
+                synchronized(fileOpusBatch) {
+                    val tail = fileOpusBatch.finish(name, status, event.optInt("state") == 0)
                     mainHandler.post {
-                        tail?.let(::sendStereoFileBatchToFlutter)
+                        tail?.let(::sendFileOpusBatchToFlutter)
                         forward.run()
                     }
                 }
@@ -651,24 +651,21 @@ class MainActivity : FlutterFragmentActivity(), DeviceDataListener {
             return
         }
 
-        if (type == DeviceDataListener.AUDIO_CHANNEL_ORIGINAL_STEREO &&
-            sourceType == DeviceDataListener.AUDIO_SOURCE_FILE) {
-            if (data == null) return
-            synchronized(stereoFileAudioBatch) {
-                stereoFileAudioBatch.add(data)?.let { batch ->
-                    mainHandler.post { sendStereoFileBatchToFlutter(batch) }
+        if (data == null || data.isEmpty()) return
+        when {
+            type == DeviceDataListener.AUDIO_REALTIME_LEFT_MONO &&
+                sourceType == DeviceDataListener.AUDIO_SOURCE_REALTIME -> {
+                sendOpusPacketsToFlutter("record", listOf(data))
+            }
+            type == DeviceDataListener.AUDIO_FILE_LEFT_MONO &&
+                sourceType == DeviceDataListener.AUDIO_SOURCE_FILE -> {
+                synchronized(fileOpusBatch) {
+                    fileOpusBatch.add(data)?.let { batch ->
+                        mainHandler.post { sendFileOpusBatchToFlutter(batch) }
+                    }
                 }
             }
-            return
         }
-
-        // SDK 主回调的类型编号与 Flutter 的 audioChannel 编号独立。
-        val audioChannel = when (type) {
-            DeviceDataListener.AUDIO_CHANNEL_ORIGINAL_STEREO -> 2
-            DeviceDataListener.AUDIO_VOICE_MIXED_MONO -> 4
-            else -> return
-        }
-        sendStereoAudioToFlutter(audioChannel, sourceType, data)
     }
 
     override fun onDeviceStereoChannelDebugData(type: Int, sourceType: Int, data: ByteArray?) {
@@ -689,15 +686,13 @@ class MainActivity : FlutterFragmentActivity(), DeviceDataListener {
         )
     }
 
-    private fun sendStereoFileBatchToFlutter(batch: ByteArray) {
+    private fun sendFileOpusBatchToFlutter(packets: List<ByteArray>) =
+        sendOpusPacketsToFlutter("file", packets)
+
+    private fun sendOpusPacketsToFlutter(source: String, packets: List<ByteArray>) {
         sendStereoEventToFlutter(
-            mapOf(
-                "audioType" to "file",
-                "audioChannel" to 2,
-                "audioPacketSize" to StereoFileAudioBatch.PACKET_BYTES,
-                "audio" to batch,
-            ),
-            "双声道音频"
+            mapOf("audioType" to source, "audioPackets" to packets),
+            "左声道音频"
         )
     }
 

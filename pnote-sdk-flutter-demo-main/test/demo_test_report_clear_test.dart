@@ -196,7 +196,7 @@ void main() {
         expect(sharedFiles, hasLength(1));
 
         transfers.clear();
-        await tester.tap(find.text('单文件重复传输测试'));
+        await tester.tap(find.text('单个传输'));
         await flush();
         await files();
         await audio(4096);

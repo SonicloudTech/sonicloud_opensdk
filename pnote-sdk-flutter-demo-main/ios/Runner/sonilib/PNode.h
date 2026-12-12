@@ -19,9 +19,15 @@ typedef NS_ENUM(NSInteger, PNoteAudioSource) {
 };
 
 typedef NS_ENUM(NSInteger, PNoteStereoAudioType) {
-    PNoteStereoAudioMixedMono = 0,
-    PNoteStereoAudioOriginalStereo = 1,
+    PNoteStereoAudioRealtimeLeftChannel = 0,
+    PNoteStereoAudioOfflineLeftChannel = 1,
     PNoteStereoAudioRightVADResult = 2,
+    /// 旧版实时和离线音频类型名，当前数据均为左声道。
+    PNoteStereoAudioMixedMono = PNoteStereoAudioRealtimeLeftChannel,
+    PNoteStereoAudioOriginalStereo = PNoteStereoAudioOfflineLeftChannel,
+    /// 保留旧版离线调试类型值，SDK 不再发送这两种事件。
+    PNoteStereoAudioFileLeftChannel = 3,
+    PNoteStereoAudioFileRightChannel = 4,
 };
 
 typedef NS_ENUM(NSInteger, PNoteAudioChannel) {
@@ -39,18 +45,18 @@ typedef NS_ENUM(uint8_t, PNoteAudioVADResult) {
 
 /// 设备数据回调
 - (void)deviceDataEvent:(NSString *)data;
-///设备实时录音数据 opus格式
+/// 实时录音 Opus 数据。单声道数据原样返回。双声道录音在未实现可选音频回调时通过此方法返回左声道。
 - (void)deviceRecordData:(NSData *)recordData;
-///设备文件数据 opus格式
+/// BLE 或 Wi-Fi 离线文件 Opus 数据。单声道数据原样返回。双声道文件在未实现可选音频回调时通过此方法返回左声道。
 - (void)deviceFileData:(NSData *)fileData;
 /// log
 - (void)logInfo:(NSString *)log;
 
 @optional
-/// 实时单声道（可变长度的 20 ms 裸 Opus 包）、离线原始双声道（完整 80 字节包）或单字节 VAD 结果。
-/// VAD 在后台计算，结果在主线程回调。
+/// 双声道录音的实时和离线音频均返回左声道，每次为一个可变长度的 48 kHz、20 ms 裸单声道 Opus 包。
+/// 贴合模式下，实时右声道每满 3 秒在后台执行 VAD，并在主线程返回单字节 PNoteAudioVADResult。
 - (void)deviceStereoAudioData:(PNoteStereoAudioType)type sourceType:(PNoteAudioSource)sourceType data:(NSData *)data;
-/// 调试用左右声道音频。每帧先左后右，每次返回一个可变长度的 20 ms 裸单声道 Opus 包。
+/// 实时录音的左声道调试回调，每次返回一个可变长度的 20 ms 裸单声道 Opus 包。
 - (void)deviceStereoChannelDebugData:(PNoteAudioChannel)channel sourceType:(PNoteAudioSource)sourceType data:(NSData *)data;
 @end
 
@@ -59,7 +65,13 @@ typedef NS_ENUM(uint8_t, PNoteAudioVADResult) {
 
 + (instancetype)Shared;
 
+/// 同步返回 SDK 版本号，无需初始化 SDK 或连接设备。
++ (NSString *)getSDKVersion;
+
 @property (nonatomic,weak) id<WindBleDelegate> delegate;///< delegate
+
+/// 旧版离线调试开关，保留用于兼容。BLE 和 Wi-Fi 双声道文件始终返回左声道。
+@property (atomic, assign) BOOL debugSplitFileStereoChannels;
 
 ///是否显示日志
 +(void)setShowLog:(BOOL)showLog;
@@ -75,7 +87,7 @@ typedef NS_ENUM(uint8_t, PNoteAudioVADResult) {
 
 - (void)connectDevice:(NSString *)name;
 
-///连接设备 参数：设备名称 地址
+/// 使用扫描回调的 address 连接。49 型设备传外设 UUID，名称可为空。其他设备传广播 MAC 和设备名称。
 - (void)connectDeviceAndAddress:(NSString *)deviceName :(NSString *)address;
 
 /// 容量大小
@@ -120,10 +132,10 @@ typedef NS_ENUM(uint8_t, PNoteAudioVADResult) {
 ///获取文件列表
 -(void)getRecordFileList;
 
-///开始传输录音文件
+/// 从设备录音源文件的字节偏移 offset 开始传输。双声道文件从偏移后的第一个完整包开始回调左声道。
 -(void)startGetFile:(NSString *)fileName : (NSString*) offset;
 
-///开始传输录音文件
+/// 按设备录音源文件的字节范围传输。双声道文件从 offset 后的第一个完整包开始回调左声道。
 -(void)startGetFileByFromToEnd:(NSString *)fileName : (NSString*) offset :(NSString*) end ;
 
 ///停止传输录音文件
