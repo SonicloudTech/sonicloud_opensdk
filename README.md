@@ -90,7 +90,7 @@ pnote_flutter_sdk:
     path: pnote-flutter-sdk
 ```
 
-It covers scan/connect, device info, recording control, the realtime opus stream (`recordDataStream`), file list/download/delete, and an iOS-parity AppJson compatibility layer. See [README.en.md](pnote-flutter-sdk/README.en.md) for the full API reference and protocol cmd tables.
+It covers scan/connect, device info, recording control, the realtime opus stream (`recordDataStream`), file list/download/delete, and an iOS-parity AppJson compatibility layer. See [README.en.md](SDK/pnote-flutter-sdk/README.en.md) for the full API reference and protocol cmd tables.
 
 **Legacy demo (native-SDK based)**:
 

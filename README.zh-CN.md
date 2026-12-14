@@ -89,7 +89,7 @@ pnote_flutter_sdk:
     path: pnote-flutter-sdk
 ```
 
-覆盖扫描连接、设备信息、录音控制、实时 opus 音频流（`recordDataStream`）、文件列表/下载/删除，以及与 iOS 端对齐的 AppJson 兼容层。完整 API 与协议 cmd 说明见 [README](pnote-flutter-sdk/README.md)。
+覆盖扫描连接、设备信息、录音控制、实时 opus 音频流（`recordDataStream`）、文件列表/下载/删除，以及与 iOS 端对齐的 AppJson 兼容层。完整 API 与协议 cmd 说明见 [README](SDK/pnote-flutter-sdk/README.md)。
 
 **旧版联调 Demo（基于原生 SDK）**：
 
