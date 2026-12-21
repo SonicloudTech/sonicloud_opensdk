@@ -2,7 +2,7 @@
 
 本文介绍 App 如何集成 iOS SDK、调用公开接口并处理回调。JSON 回调使用 `cmd` 区分事件，`state` 表示本次回调是否正常，具体操作结果以 `data` 中的结果字段为准。
 
-[English SDK guide](iOS-SDK-Guide.en.md) · [Demo README](../../pnote-sdk-flutter-demo-main/README.md)
+[English SDK guide](iOS-SDK-Guide.en.md) · [Demo README](../../../README.md)
 
 ## 一、集成 SDK
 
@@ -21,15 +21,15 @@
 - (void)deviceFileData:(NSData *)fileData;
 - (void)logInfo:(NSString *)log;
 
+仅productType = 201需要添加
 @optional
-- (void)deviceStereoAudioData:(PNoteStereoAudioType)type sourceType:(PNoteAudioSource)sourceType data:(NSData *)data;
-- (void)deviceStereoChannelDebugData:(PNoteAudioChannel)channel sourceType:(PNoteAudioSource)sourceType data:(NSData *)data;
+- (void)deviceStereoAudioData:(PNoteStereoAudioType)type sourceType:(PNoteAudioSource)sourceType data:(NSData *)data; 
 @end
 ```
 
 `sourceType` 为 `0` 时表示实时录音，为 `1` 时表示离线文件传输。常规单声道音频通过 `deviceRecordData:` 和 `deviceFileData:` 返回数据。
 
-| `deviceStereoAudioData` 的 `type` | 来源 | `data` |
+| `deviceStereoAudioData` 的 `type` | 来源 | `data` | 
 | --- | --- | --- |
 | `0`（`PNoteStereoAudioRealtimeLeftChannel`） | 实时录音 | 左声道，每次返回一个可变长度的 48 kHz、20 ms 裸单声道 Opus 包 |
 | `1`（`PNoteStereoAudioOfflineLeftChannel`） | BLE 或 Wi-Fi 离线文件 | 左声道，格式与实时左声道相同 |
@@ -37,7 +37,6 @@
 
 离线续传的 `offset` 按原始录音文件的字节位置计算。未实现 `deviceStereoAudioData:sourceType:data:` 时，左声道实时音频和文件音频分别通过 `deviceRecordData:` 和 `deviceFileData:` 返回。
 
-`deviceStereoChannelDebugData` 返回实时左声道（`channel=0`）。每次回调传入一个可变长度的 20 ms 裸单声道 Opus 包。
 
 ## 三、接口与回调
 

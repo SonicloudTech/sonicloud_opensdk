@@ -1,12 +1,12 @@
 # Soni Android SDK Development Guide
 
-[Android SDK 中文文档](<android SDK开发文档.md>) · [iOS SDK guide](../pnote-ios-sdk/iOS-SDK-Guide.en.md) · [Demo README](../../pnote-sdk-flutter-demo-main/README.en.md)
+[Android SDK 中文文档](<android SDK开发文档.md>) · [iOS SDK guide](../../../../../ios/Runner/sonilib/iOS-SDK-Guide.en.md) · [Demo README](../../../../../README.en.md)
 
 This guide covers SDK setup, public APIs, and the callbacks your app receives.
 
 ## Integrate and initialize the SDK
 
-Copy the SDK AAR into your app module's `src/main/libs/` directory. The demo's bundled AAR is in [`android/app/src/main/libs/`](../../pnote-sdk-flutter-demo-main/android/app/src/main/libs/). Add the AAR and its dependencies to the app module's Gradle configuration. This example uses Kotlin DSL. See the [demo's build file](../../pnote-sdk-flutter-demo-main/android/app/build.gradle.kts) for the full app configuration.
+Copy the SDK AAR into your app module's `src/main/libs/` directory. The demo's bundled AAR is in [`android/app/src/main/libs/`](./). Add the AAR and its dependencies to the app module's Gradle configuration. This example uses Kotlin DSL. See the [demo's build file](../../../build.gradle.kts) for the full app configuration.
 
 ```kotlin
 dependencies {
@@ -36,11 +36,11 @@ Call `PNote.init(Context context, DeviceDataListener listener)` with your app or
 | `onDeviceDataEvent(String data)` | JSON command results and unsolicited device events |
 | `onDeviceRecordData(byte[] data)` | Live recording audio |
 | `onDeviceFileData(byte[] data)` | Audio from a recorder file transfer |
-| `onDeviceStereoAudioData(int type, int sourceType, byte[] data)` | Left-channel audio from a stereo recording or a right-channel voice activity result |
+| `onDeviceStereoAudioData(int type, int sourceType, byte[] data)` | Left-channel audio from a stereo recording or a right-channel voice activity result.Only needs to be added when productType = 201 |
 
 For stereo recordings, `type=0, sourceType=0` carries live left-channel audio, and `type=1, sourceType=1` carries left-channel audio from a BLE or Wi-Fi file transfer. Each audio callback contains one variable-length 48 kHz, 20 ms mono Opus packet. `type=2, sourceType=0` carries a one-byte right-channel voice activity result. The values are `0` for no speech, `1` for speech, and `2` when detection is unavailable. File resume offsets refer to bytes in the original device file.
 
-Declare and request the Bluetooth, location, and nearby Wi-Fi permissions required by the Android version and operation. [Demo AndroidManifest.xml](../../pnote-sdk-flutter-demo-main/android/app/src/main/AndroidManifest.xml)
+Declare and request the Bluetooth, location, and nearby Wi-Fi permissions required by the Android version and operation. [Demo AndroidManifest.xml](../AndroidManifest.xml)
 
 ### Event format
 
@@ -58,7 +58,7 @@ Device events are asynchronous. Use the SDK event identifier `cmd` to dispatch e
 }
 ```
 
-The API names below are static methods on `PNote`. See the [Android bridge](../../pnote-sdk-flutter-demo-main/android/app/src/main/kotlin/com/soni/soni_sdk_demo/MainActivity.kt) for usage from Kotlin.
+The API names below are static methods on `PNote`. See the [Android bridge](../kotlin/com/soni/soni_sdk_demo/MainActivity.kt) for usage from Kotlin.
 
 ## Discover and connect to a recorder
 
@@ -163,7 +163,7 @@ Use quick connect to open the recorder hotspot and connect to it.
 | `connectDeviceWiFi()` / `disconnectDeviceWiFi()` | Initiate or close the connection to the recorder over Wi-Fi |
 | `getDeviceWiFiState()` | Query the recorder's TCP connection status |
 
-These methods report through `cmd=12` with `data.wifi_state` and `data.wifiName`. The recorder can also send this event when a phone joins its hotspot. The [README status table](../../pnote-sdk-flutter-demo-main/README.en.md#wi-fi-status-codes) lists all six values. Wait for `wifi_state=2` before starting a Wi-Fi transfer or UFW update.
+These methods report through `cmd=12` with `data.wifi_state` and `data.wifiName`. The recorder can also send this event when a phone joins its hotspot. The [README status table](../../../../../README.en.md#wi-fi-status-codes) lists all six values. Wait for `wifi_state=2` before starting a Wi-Fi transfer or UFW update.
 
 ### Quick connect to the recorder hotspot
 

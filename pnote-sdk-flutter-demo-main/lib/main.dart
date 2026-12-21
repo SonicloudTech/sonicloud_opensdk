@@ -2269,20 +2269,20 @@ class _MyHomePageState extends State<MyHomePage> {
     final enabled = await showDialog<bool>(
       context: context,
       builder: (context) => SimpleDialog(
-        title: Text(_strings.selectL09Mic),
+        title: Text(_strings.selectL09RecordingMode),
         children: [
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
             child: FilledButton(
               onPressed: () => Navigator.pop(context, false),
-              child: Text(_strings.digitalMic),
+              child: Text(_strings.meetingRecording),
             ),
           ),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
             child: FilledButton(
               onPressed: () => Navigator.pop(context, true),
-              child: Text(_strings.boneMic),
+              child: Text(_strings.callRecording),
             ),
           ),
           Padding(

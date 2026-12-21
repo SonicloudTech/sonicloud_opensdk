@@ -40,7 +40,7 @@ dependencies {
 | `onDeviceDataEvent(String data)`                                 | JSON 操作结果和设备事件        |
 | `onDeviceRecordData(byte[] data)`                                | 实时录音的 Opus 音频         |
 | `onDeviceFileData(byte[] data)`                                  | 文件传输的 Opus 音频         |
-| `onDeviceStereoAudioData(int type, int sourceType, byte[] data)` | 双声道录音的左声道数据或右声道人声检测结果 |
+| `onDeviceStereoAudioData(int type, int sourceType, byte[] data)` | 双声道录音的左声道数据或右声道人声检测结果 仅productType = 201需要添加|
 
 ## 三、接口与回调
 

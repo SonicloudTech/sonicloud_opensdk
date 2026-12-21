@@ -18,8 +18,7 @@ Implement `WindBleDelegate` and assign an instance to the `delegate` of `[PNode 
 | `deviceRecordData:(NSData *)recordData` | Live recording audio |
 | `deviceFileData:(NSData *)fileData` | Audio from a recorder file transfer |
 | `logInfo:(NSString *)log` | SDK log text |
-| `deviceStereoAudioData:sourceType:data:` (optional) | Left-channel audio from a stereo recording or a right-channel voice activity result |
-| `deviceStereoChannelDebugData:sourceType:data:` (optional) | One raw 20 ms mono Opus packet from the live left channel (`channel=0`) |
+| `deviceStereoAudioData:sourceType:data:` (optional) | Left-channel audio from a stereo recording or a right-channel voice activity result. Only needs to be added when productType = 201|
 
 `sourceType` is `0` for live audio and `1` for file transfers. Implement the main stereo callback to receive the following payloads. Otherwise, `deviceRecordData:` and `deviceFileData:` receive the corresponding left-channel audio.
 

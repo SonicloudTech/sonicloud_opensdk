@@ -1,12 +1,12 @@
 # Soni iOS SDK Development Guide
 
-[iOS SDK 中文文档](<iOS SDK开发文档.md>) · [Android SDK guide](../pnote-android-sdk/Android-SDK-Guide.en.md) · [Demo README](../../pnote-sdk-flutter-demo-main/README.en.md)
+[iOS SDK 中文文档](<iOS SDK开发文档.md>) · [Android SDK guide](../../../android/app/src/main/libs/Android-SDK-Guide.en.md) · [Demo README](../../../README.en.md)
 
 This guide covers SDK setup, public APIs, and the callbacks your app receives.
 
 ## Integrate and initialize the SDK
 
-Add [`libPNote.a`](libPNote.a) to your Xcode app target under **Build Phases → Link Binary With Libraries**, and make [`PNode.h`](PNode.h) available to the target. Import the header in Objective-C or from your app's bridging header for Swift. [Demo bridging header](../../pnote-sdk-flutter-demo-main/ios/Runner/Runner-Bridging-Header.h)
+Add [`libPNote.a`](libPNote.a) to your Xcode app target under **Build Phases → Link Binary With Libraries**, and make [`PNode.h`](PNode.h) available to the target. Import the header in Objective-C or from your app's bridging header for Swift. [Demo bridging header](../Runner-Bridging-Header.h)
 
 To enable right-channel voice activity detection (VAD), add the entire `SileroVAD.xcframework` to the Xcode app target and set it to **Embed & Sign**. [SileroVAD Xcode setup](SileroVAD链接说明.md)
 
@@ -18,8 +18,7 @@ Implement `WindBleDelegate` and assign an instance to the `delegate` of `[PNode 
 | `deviceRecordData:(NSData *)recordData` | Live recording audio |
 | `deviceFileData:(NSData *)fileData` | Audio from a recorder file transfer |
 | `logInfo:(NSString *)log` | SDK log text |
-| `deviceStereoAudioData:sourceType:data:` (optional) | Left-channel audio from a stereo recording or a right-channel voice activity result |
-| `deviceStereoChannelDebugData:sourceType:data:` (optional) | One raw 20 ms mono Opus packet from the live left channel (`channel=0`) |
+| `deviceStereoAudioData:sourceType:data:` (optional) | Left-channel audio from a stereo recording or a right-channel voice activity result. Only needs to be added when productType = 201|
 
 `sourceType` is `0` for live audio and `1` for file transfers. Implement the main stereo callback to receive the following payloads. Otherwise, `deviceRecordData:` and `deviceFileData:` receive the corresponding left-channel audio.
 
@@ -31,7 +30,7 @@ Implement `WindBleDelegate` and assign an instance to the `delegate` of `[PNode 
 
 File resume offsets refer to bytes in the original device file.
 
-Add the Bluetooth and local network usage descriptions for the features you use. The demo also declares location usage for Wi-Fi information. [Demo Info.plist](../../pnote-sdk-flutter-demo-main/ios/Runner/Info.plist)
+Add the Bluetooth and local network usage descriptions for the features you use. The demo also declares location usage for Wi-Fi information. [Demo Info.plist](../Info.plist)
 
 ### Event format
 
@@ -49,7 +48,7 @@ Device events are asynchronous. Use the SDK event identifier `cmd` to dispatch e
 }
 ```
 
-The API names below are Objective-C instance methods on `[PNode Shared]`. See the [iOS bridge](../../pnote-sdk-flutter-demo-main/ios/Runner/AppDelegate.swift) for usage from Swift.
+The API names below are Objective-C instance methods on `[PNode Shared]`. See the [iOS bridge](../AppDelegate.swift) for usage from Swift.
 
 ## Discover and connect to a recorder
 
@@ -160,7 +159,7 @@ Use quick connect to open the recorder hotspot and connect to it.
 | `connectDeviceWiFi` / `disconnectDeviceWiFi` | Initiate or close the connection to the recorder over Wi-Fi |
 | `getDeviceWiFiState` | Query the recorder's TCP connection status |
 
-These methods report through `cmd=12` with `data.wifi_state` and `data.wifiName`. The recorder can also send this event when a phone joins its hotspot. The [README status table](../../pnote-sdk-flutter-demo-main/README.en.md#wi-fi-status-codes) lists all six values. Wait for `wifi_state=2` before starting a Wi-Fi transfer or UFW update.
+These methods report through `cmd=12` with `data.wifi_state` and `data.wifiName`. The recorder can also send this event when a phone joins its hotspot. The [README status table](../../../README.en.md#wi-fi-status-codes) lists all six values. Wait for `wifi_state=2` before starting a Wi-Fi transfer or UFW update.
 
 ### Quick connect to the recorder hotspot
 

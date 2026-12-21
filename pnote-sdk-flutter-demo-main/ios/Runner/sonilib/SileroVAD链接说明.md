@@ -1,4 +1,5 @@
 # SileroVAD 链接说明
+仅productType = 201需要添加
 
 App 使用右声道人声检测（VAD）时需要集成 [SileroVAD.xcframework](SileroVAD.xcframework/)。该框架支持 iOS 15.1 及以上的 arm64 真机，内含模型、隐私清单和许可证。
 
