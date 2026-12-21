@@ -208,10 +208,10 @@ class DeviceLocalizations {
   );
   String get cancel => _text('取消', 'Cancel');
   String get delete => _text('确认删除', 'Delete');
-  String get selectL09Mic =>
-      _text('L09录音：选择麦克风', 'L09 recording: select microphone');
-  String get digitalMic => _text('数字麦（关闭骨麦）', 'Digital mic (bone mic off)');
-  String get boneMic => _text('骨麦（关闭数字麦）', 'Bone mic (digital mic off)');
+  String get selectL09RecordingMode =>
+      _text('L09录音：选择录音模式', 'L09 recording: select mode');
+  String get meetingRecording => _text('会议录音', 'Meeting recording');
+  String get callRecording => _text('通话录音', 'Call recording');
   String get deviceNameHint => _text('2-16 位英文或数字', '2–16 letters or digits');
   String get directWifiTitle => _text('设置直传 Wi-Fi', 'Set direct Wi-Fi');
   String get ssid => _text('SSID', 'SSID');

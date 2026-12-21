@@ -1,4 +1,5 @@
 # Android SDK 接入 ONNX Runtime
+仅productType = 201需要添加
 
 SDK AAR 提供 Silero 人声检测模型和 VAD 原生库。**宿主 App 负责提供 Sherpa-ONNX 使用的 ONNX Runtime `1.28.2`**。SDK 支持 `arm64-v8a` 和 `armeabi-v7a`，请为宿主发布的每个受支持 ABI 提供对应的 `libonnxruntime.so`。
 

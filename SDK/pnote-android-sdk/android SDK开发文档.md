@@ -2,7 +2,7 @@
 
 本文介绍 App 如何集成 Android SDK、调用公开接口并处理回调。JSON 回调使用 `cmd` 区分事件，`state` 表示本次回调是否正常，具体操作结果以 `data` 中的结果字段为准。
 
-[English SDK guide](Android-SDK-Guide.en.md) · [Demo README](../../pnote-sdk-flutter-demo-main/README.md)
+[English SDK guide](Android-SDK-Guide.en.md) · [Demo README](../../../../../README.md)
 
 ## 一、集成 SDK
 
@@ -40,7 +40,7 @@ dependencies {
 | `onDeviceDataEvent(String data)`                                 | JSON 操作结果和设备事件        |
 | `onDeviceRecordData(byte[] data)`                                | 实时录音的 Opus 音频         |
 | `onDeviceFileData(byte[] data)`                                  | 文件传输的 Opus 音频         |
-| `onDeviceStereoAudioData(int type, int sourceType, byte[] data)` | 双声道录音的左声道数据或右声道人声检测结果 |
+| `onDeviceStereoAudioData(int type, int sourceType, byte[] data)` | 双声道录音的左声道数据或右声道人声检测结果 仅productType = 201需要添加|
 
 ## 三、接口与回调
 

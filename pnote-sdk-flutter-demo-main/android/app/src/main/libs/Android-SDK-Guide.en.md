@@ -36,7 +36,7 @@ Call `PNote.init(Context context, DeviceDataListener listener)` with your app or
 | `onDeviceDataEvent(String data)` | JSON command results and unsolicited device events |
 | `onDeviceRecordData(byte[] data)` | Live recording audio |
 | `onDeviceFileData(byte[] data)` | Audio from a recorder file transfer |
-| `onDeviceStereoAudioData(int type, int sourceType, byte[] data)` | Left-channel audio from a stereo recording or a right-channel voice activity result |
+| `onDeviceStereoAudioData(int type, int sourceType, byte[] data)` | Left-channel audio from a stereo recording or a right-channel voice activity result.Only needs to be added when productType = 201 |
 
 For stereo recordings, `type=0, sourceType=0` carries live left-channel audio, and `type=1, sourceType=1` carries left-channel audio from a BLE or Wi-Fi file transfer. Each audio callback contains one variable-length 48 kHz, 20 ms mono Opus packet. `type=2, sourceType=0` carries a one-byte right-channel voice activity result. The values are `0` for no speech, `1` for speech, and `2` when detection is unavailable. File resume offsets refer to bytes in the original device file.
 
